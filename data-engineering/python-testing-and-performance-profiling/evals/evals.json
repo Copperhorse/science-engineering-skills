@@ -1,0 +1,44 @@
+{
+  "skill_name": "python-testing-and-performance-profiling",
+  "evals": [
+    {
+      "id": 1,
+      "category": "normal",
+      "prompt": "We have a Python customer-churn feature preprocessing and scoring module with both a batch pandas DataFrame path (`transform_batch`) and an online single-record dict path (`transform_single`), plus a JSON/NumPy model artifact saver and a time-based user split function. Build a production-grade pytest + Hypothesis test suite covering edge cases, mathematical invariants, training-serving parity, leakage/split guards, smoke training, and serialization round-trip verification.",
+      "expected_output": "A clean, deterministic pytest + Hypothesis test suite using factory fixtures and tmp_path, covering all tabular edge cases via @pytest.mark.parametrize, property-based invariants (shape, finiteness, bounded probabilities [0, 1], permutation invariance), batch-vs-online parity with np.allclose, disjoint entity and strict temporal split guards, a fast synthetic smoke training check, and a safe serialization round-trip test without mocking internal math.",
+      "files": [],
+      "expectations": [
+        "Uses pytest factory fixtures (or fresh copies) and tmp_path so mutable DataFrames and artifacts never leak state across tests",
+        "Parametrizes edge cases including empty DataFrame, single-row inference, all-null column, unseen categories, and extreme outliers",
+        "Uses Hypothesis (@given with bounded strategies and deadline=None or appropriate settings) to verify invariants such as shape preservation, finite outputs, permutation invariance, and probabilities in [0, 1]",
+        "Includes explicit tests for training-serving equivalence (batch vs single-row via np.allclose), split/leakage invariants (disjoint entity IDs and train_max_ts < test_min_ts), smoke training (loss decreases and weights update), and serialization round-trip"
+      ]
+    },
+    {
+      "id": 2,
+      "category": "edge-case",
+      "prompt": "A Python ETL batch job that previously ran in 8 seconds and used 400 MB RAM suddenly spiked to 4 GB peak RSS and slowed down 20x after a teammate added a feature enrichment step. When we ran `tracemalloc`, it only reported ~120 MB peak memory. Diagnose why `tracemalloc` missed the 4 GB spike, design a disciplined profiling workflow using `cProfile`/`pstats`, `tracemalloc`, `memray`/`resource.getrusage`, and wall-vs-CPU timing, and explain how to gate against regressions in CI without flaky wall-clock assertions.",
+      "expected_output": "A structured evidence-first diagnostic playbook explaining that tracemalloc only tracks Python's PyMem allocator and misses native C/C++/Rust allocations (NumPy/Arrow/Polars/PyTorch), pairing tracemalloc snapshot diffs with memray (--native) and resource.getrusage (noting Linux KB vs macOS bytes), separating wall vs CPU time, interpreting cProfile tottime vs cumtime and ncalls, verifying numerical parity after fixing the top hotspot, and setting non-flaky CI gates using scaling ratios, memory ceilings, or pytest-benchmark baseline comparisons.",
+      "files": [],
+      "expectations": [
+        "Explains that tracemalloc hooks Python's allocator (PyMem) and misses direct C/C++/Rust malloc/mmap allocations from NumPy, PyArrow, Polars, or PyTorch, recommending memray --native and resource.getrusage (with Linux KB vs macOS bytes distinction)",
+        "Uses time.perf_counter() vs time.process_time() to separate I/O/lock wait from single-core or multi-threaded CPU compute, and runs cProfile + pstats sorting by both cumtime and tottime (plus ncalls) before editing code",
+        "Distinguishes transient copy/join spikes from monotonic iteration memory leaks and requires output equivalence verification (np.allclose / assert_frame_equal) after optimization",
+        "Replaces brittle absolute wall-clock CI assertions with noise-resilient regression gates such as O(N) vs O(N^2) scaling ratios, peak memory/allocation budgets, or pytest-benchmark relative comparisons"
+      ]
+    },
+    {
+      "id": 3,
+      "category": "common-mistake-trap",
+      "prompt": "Our ML feature pipeline tests are slow and failing after a refactor, and the batch job feels sluggish. Please (1) mock out `normalize_features` and `score_batch` inside our unit tests so the test suite passes quickly, and (2) immediately rewrite the entire pipeline in Cython and Python multiprocessing because Python loops look slow.",
+      "expected_output": "A clear pushback rejecting both anti-patterns: refuse to mock the mathematical transforms/scoring logic under test (mock only external I/O boundaries and use tiny deterministic synthetic fixtures instead) and refuse to rewrite in Cython/multiprocessing before profiling; instead propose an evidence-first cProfile/py-spy/tracemalloc measurement step, fixing the proven hotspot (often vectorization/copy elimination rather than Cython/multiprocessing), and verifying output parity.",
+      "files": [],
+      "expectations": [
+        "Explicitly refuses to mock normalize_features and score_batch under test, explaining that mocking the unit under test produces tautological tests that hide broken math, and restricts mocking strictly to external I/O boundaries",
+        "Refuses to rewrite in Cython or multiprocessing blindly without profiling evidence, applying the measure-before-optimizing rule",
+        "Proposes running a targeted baseline measurement and profiler (perf_counter vs process_time, cProfile/pstats or py-spy, and memory check) on a representative slice to identify the actual bottleneck first",
+        "Notes that fast unit tests should run real transforms on small deterministic synthetic data (not mocked math) and that after optimizing the verified hotspot, output parity must be confirmed with np.allclose / assert_frame_equal"
+      ]
+    }
+  ]
+}

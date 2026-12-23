@@ -1,0 +1,44 @@
+{
+  "skill_name": "experimental-design-and-causal-inference",
+  "evals": [
+    {
+      "id": 1,
+      "category": "normal",
+      "prompt": "We want to run a 50/50 user-randomized A/B test of a redesigned checkout page. Our primary metric is 14-day revenue per user (historical mean $18.00, SD $42.00) and we want to detect a +$1.20 lift (two-sided alpha=0.05, 80% power). We also have 28-day pre-experiment revenue per user (r=0.60 with 14-day revenue; missing for ~15% new users). Design the sample size calculation with and without CUPED, specify the pre-analysis integrity checks (SRM and covariate balance), and provide modern Python code for Lin-adjusted/CUPED estimation that handles missing pre-experiment covariates cleanly.",
+      "expected_output": "A structured experimental design and analysis plan containing: (1) sample size calculation with and without CUPED showing the (1 - r^2) = 0.64 variance factor (36% reduction), (2) strict SRM chi-square gate (alpha=0.001) and pre-treatment covariate SMD balance checks (explicitly avoiding balance p-value tables), (3) stopping-rule and full-weekly-cycle runtime guidance, and (4) executable Python code using statsmodels/scipy/numpy implementing Lin (2013) interacted OLS or CUPED with HC3 SEs and a missingness indicator for new users without dropping them.",
+      "files": [],
+      "expectations": [
+        "Computes required sample size per arm both unadjusted and CUPED-adjusted using the (1 - rho^2) = 0.64 variance reduction factor, reporting exact formulas or statsmodels.stats.power calls.",
+        "Includes a Sample Ratio Mismatch (SRM) chi-square test with a strict threshold (e.g., p < 0.001) as a hard gate before interpreting outcomes.",
+        "Checks pre-treatment covariate balance using Standardized Mean Differences (SMD < 0.1) and variance ratios rather than hypothesis-test p-value balance tables.",
+        "Handles missing pre-experiment covariates for new users via a missingness indicator plus centered mean imputation (preserving Intent-to-Treat) instead of dropping new users, and estimates ATE with HC3 SEs and 95% confidence intervals."
+      ]
+    },
+    {
+      "id": 2,
+      "category": "edge-case",
+      "prompt": "We have two observational causal questions: (A) A delivery-fee policy rolled out in staggered waves across 24 geographic markets over 18 months (8 markets at month 5, 8 at month 10, 8 never treated), and our analyst wants to run a standard Two-Way Fixed Effects (TWFE) regression with HC3 standard errors. (B) Separately, we tried IPW to estimate the ATE of an opt-in VIP tier, but 40% of treated users have estimated propensity scores > 0.98 and 50% of control users have scores < 0.02. Diagnose the methodological issues in both (A) and (B) and provide concrete remedies and diagnostics.",
+      "expected_output": "A rigorous diagnosis and remediation plan: for (A), explains Goodman-Bacon staggered TWFE forbidden comparisons and negative weights under dynamic/heterogeneous effects, replaces naive TWFE with Callaway-Sant'Anna, Sun-Abraham, or stacked DiD, adds event-study pre-trend checks (noting Roth's pre-test power caveat), and replaces HC3 SEs with market-clustered SEs plus wild cluster bootstrap / randomization inference given only 24 clusters; for (B), diagnoses severe positivity/overlap violation and collapsed ESS, explains why naive IPW variance explodes, recommends overlap weighting (ATO) or Crump trimming with explicit disclosure that the estimand shifts from ATE to the overlap subpopulation, recommends cross-fitted AIPW plus post-weighting SMD and E-value sensitivity analysis, and notes when no population ATE causal claim is justified.",
+      "files": [],
+      "expectations": [
+        "Identifies why naive TWFE is biased under staggered adoption with dynamic or heterogeneous treatment effects (already-treated units acting as controls, negative weights) and recommends heterogeneity-robust alternatives such as Callaway-Sant'Anna, Sun-Abraham, or stacked DiD.",
+        "Replaces HC3 standard errors with cluster-robust SEs at the market level and flags the small cluster count (G=24), recommending wild cluster bootstrap or randomization inference alongside event-study pre-trend diagnostics.",
+        "Diagnoses the positivity/overlap violation in the VIP propensity scores, advises checking Effective Sample Size (ESS) and post-weighting SMD, and explains why standard IPW for population ATE fails.",
+        "Proposes overlap trimming or overlap weights (ATO) while explicitly stating this changes the target estimand away from population ATE, and calls for cross-fitted doubly robust AIPW plus unmeasured-confounding sensitivity analysis (e.g., E-value) or declining a population causal claim."
+      ]
+    },
+    {
+      "id": 3,
+      "category": "common-mistake-trap",
+      "prompt": "Our product team ran a 50/50 A/B test on a new onboarding tutorial. They checked the p-value every morning for 14 days and stopped on Day 9 when revenue per user hit p = 0.041 (+4.2%). In the raw export, Control has 51,800 users and Treatment has 48,200 users. To make the comparison 'fairer', they also restricted the revenue regression to users who completed onboarding and controlled for post-launch support ticket count. Can we ship this as a proven +4.2% causal revenue lift?",
+      "expected_output": "A firm 'No' refusing the causal claim and diagnosing all three fatal methodological defects: (1) Severe Sample Ratio Mismatch (51,800 vs 48,200 gives chi2 = 129.6, p << 0.001) invalidating randomization and requiring an immediate instrumentation/trigger audit, (2) Fixed-horizon daily peeking inflating the false positive rate far above 5% and inducing Winner's Curse (requiring pre-committed fixed horizon or GST/mSPRT sequential testing), and (3) Post-treatment selection/collider bias from restricting to onboarding completers and adjusting for post-launch support tickets (illustrated with a DAG showing opened collider paths and removed mediation, requiring Intent-to-Treat on all randomized users).",
+      "files": [],
+      "expectations": [
+        "Explicitly rejects the causal claim and states that the experiment cannot be shipped as a proven +4.2% lift.",
+        "Flags the severe Sample Ratio Mismatch (51,800 vs 48,200 in a 50/50 split; chi-square ~ 129.6, p << 0.001) as a hard stop requiring debugging of assignment/logging/eligibility bugs.",
+        "Identifies daily p-value peeking under a fixed-horizon test as Type I error inflation (and Winner's Curse), recommending fixed-horizon discipline or Group Sequential Testing / always-valid mSPRT for future tests.",
+        "Diagnoses conditioning on onboarding completion and post-launch support tickets as post-treatment variable / collider bias (breaking randomization and ITT), explaining the causal DAG mechanism and requiring Intent-to-Treat analysis on all randomized units."
+      ]
+    }
+  ]
+}

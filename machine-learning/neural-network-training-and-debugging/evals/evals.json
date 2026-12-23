@@ -1,0 +1,44 @@
+{
+  "skill_name": "neural-network-training-and-debugging",
+  "evals": [
+    {
+      "id": 1,
+      "category": "normal",
+      "prompt": "My 8-layer PyTorch MLP for 10-class tabular/sensor classification has been training for 30 epochs and the training loss is completely flat around 2.30 (accuracy stuck at ~10%). Walk me through a systematic debugging workflow with diagnostic PyTorch code to pinpoint the exact root cause and verify the fix.",
+      "expected_output": "A hypothesis-driven debugging plan following the NN debugging ladder: (1) inspect runtime/data shapes, input scaling, label range (0..9), and confirm step-0 loss against analytical uniform CrossEntropy baseline ln(10) ≈ 2.3026 (plus check whether softmax was mistakenly applied before CrossEntropyLoss or labels are misaligned), (2) disable dropout, weight decay, and augmentation and run a single-batch overfit probe on 2-16 examples to test wiring and capacity first, (3) instrument forward activation stats (std, dead ReLU fraction) and backward per-layer gradient norms (comparing first vs last layer ratio and parameter updates before/after step()), (4) diagnose vanishing gradients / bad init / wrong LR / broken graph from telemetry, and (5) apply targeted fixes (Kaiming init, residual/LayerNorm stabilization, AdamW decoupled weight decay excluding norms/biases, LR range test + warmup/cosine schedule) and verify all gates pass before scaling up.",
+      "files": [],
+      "expectations": [
+        "Checks analytical step-0 loss baseline (ln(10) ≈ 2.3026 for 10-class CrossEntropyLoss) alongside input normalization, label range/dtype, and raw-logits-vs-softmax wiring before modifying hyperparameters.",
+        "Requires running a single-batch overfit test (2-16 examples with dropout, augmentation, and weight decay disabled) as the primary gate to separate wiring/optimization bugs from full-dataset issues.",
+        "Provides concrete PyTorch diagnostic probes measuring per-layer gradient L2 norms (e.g., first-to-last layer ratio), activation variance / dead-ReLU fraction, and actual parameter updates.",
+        "Avoids blind hyperparameter grid search and specifies objective verification gates (single-batch loss near zero, finite non-vanishing gradients across layers) before scaling back to full training."
+      ]
+    },
+    {
+      "id": 2,
+      "category": "edge-case",
+      "prompt": "Our custom 16-layer Post-LN Transformer trains fine for the first 450 steps under FP16 mixed precision with AdamW (lr=1e-3, no warmup, no gradient clipping), then the loss spikes violently and turns NaN around step 500. How do we diagnose the exact failure point without slowing production training to a crawl, and what architectural and numerical fixes stabilize it?",
+      "expected_output": "A targeted instability diagnosis and stabilization plan that identifies the compounding root causes: (1) FP16 dynamic range overflow (max finite 65,504 in attention logits or residuals) and potential GradScaler scale collapse, (2) Post-LN gradient distortion across 16 layers without warmup, (3) missing linear warmup causing high early AdamW second-moment variance, and (4) unclipped gradient spikes. Provides a debug-only isolation plan (reproducing steps ~480-510 in FP32 with torch.autograd.detect_anomaly(check_nan=True) while explicitly warning NOT to leave detect_anomaly enabled in production due to severe slowdown; logging pre-clip grad norm, scaler scale, and outlier batch IDs). Recommends switching to BF16 on Ampere+ GPUs (or FP16 with torch.amp.GradScaler + FP32 loss/softmax + scaler.unscale_ before clipping), switching Post-LN to Pre-LN with 1/sqrt(2L) residual scaling (and QK-Norm if attention logits still grow), adding linear warmup + cosine decay, and applying global norm clipping (clip_grad_norm_) rather than clip_grad_value_.",
+      "files": [],
+      "expectations": [
+        "Identifies FP16 numerical overflow (65,504 ceiling) vs BF16 exponent range, Post-LN Transformer instability at depth, missing linear warmup for AdamW, and unclipped gradient spikes as primary root causes.",
+        "Recommends switching to BF16 (without GradScaler) when Ampere+ hardware supports it, or using modern torch.amp.autocast + torch.amp.GradScaler with scaler.unscale_(optimizer) strictly before clip_grad_norm_ and FP32 loss/softmax reductions.",
+        "Recommends Pre-LN (norm_first=True) with 1/sqrt(2L) residual output scaling (and QK-Norm for attention logit growth) plus linear warmup + cosine decay and global L2 clip_grad_norm_ (explaining why norm clipping is preferred over clip_grad_value_).",
+        "Uses torch.autograd.detect_anomaly(check_nan=True) strictly on a short reproducing slice for root-cause isolation and explicitly warns against leaving it enabled in production due to high runtime/memory overhead."
+      ]
+    },
+    {
+      "id": 3,
+      "category": "common-mistake-trap",
+      "prompt": "My new image classification CNN gets only 12% training accuracy on 10 classes—even when I try training on just 8 images, the loss barely budges. I think the model is overfitting or too shallow, so I plan to double the number of layers, increase Dropout from 0.2 to 0.5, crank up weight decay to 0.1, and add heavy RandAugment. Can you update my training script with those changes?",
+      "expected_output": "A firm, constructive pushback explaining why every proposed change makes the problem worse: failing to overfit 8 training examples proves an optimization, wiring, or initialization bug—NOT overfitting and NOT a need for stronger regularization or deeper layers. Explicitly instructs to disable Dropout (set to 0), weight decay (0), and data augmentation entirely until the 8-sample overfit gate succeeds with loss near 0 and ~100% accuracy. Guides the user through checking step-0 loss vs ln(10) ≈ 2.303, raw logits vs softmax before CrossEntropyLoss, label/batch alignment, BatchNorm behavior on tiny batches (and eval vs train mode), per-layer gradient norms, and learning rate before touching model depth or regularization.",
+      "files": [],
+      "expectations": [
+        "Explicitly refuses to add more layers, increase dropout to 0.5, raise weight decay to 0.1, or add heavy augmentation while the model fails to overfit 8 training examples.",
+        "Correctly distinguishes optimization/wiring failure from overfitting (high variance) and underfitting (high bias), explaining why stronger regularization worsens optimization failure.",
+        "Instructs disabling dropout, weight decay, and random augmentation to isolate and pass the 8-sample single-batch overfit gate first.",
+        "Specifies concrete diagnostic checks for the stuck 8-sample run: analytical step-0 loss vs ln(10), logits-vs-softmax loss wiring, input normalization/label ranges, per-layer gradient norms, LR calibration, and BatchNorm small-batch/mode behavior."
+      ]
+    }
+  ]
+}

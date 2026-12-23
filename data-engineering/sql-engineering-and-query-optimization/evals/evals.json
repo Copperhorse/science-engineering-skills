@@ -1,0 +1,47 @@
+{
+  "skill_name": "sql-engineering-and-query-optimization",
+  "evals": [
+    {
+      "id": 1,
+      "category": "normal",
+      "prompt": "Our PostgreSQL 16 billing report query takes 42 seconds on a 15M-row `invoices` table (with 60M rows in `invoice_payments`). Here is the query:\n```sql\nSELECT i.account_id, i.invoice_id, i.amount_cents,\n       SUM(p.paid_cents) AS total_paid\nFROM invoices i\nJOIN invoice_payments p ON p.invoice_id = i.invoice_id\nWHERE DATE_TRUNC('month', i.issued_at) = TIMESTAMPTZ '2026-02-01 00:00:00+00'\n  AND LOWER(i.status) = 'open'\nGROUP BY i.account_id, i.invoice_id, i.amount_cents\nORDER BY i.issued_at DESC\nLIMIT 100 OFFSET 20000;\n```\n`EXPLAIN (ANALYZE, BUFFERS)` shows `Seq Scan on invoices` (`Rows Removed by Filter: 14850000`), `Hash Join` spilling `Batches: 8` (`temp written=42100`), and `Sort Method: external merge Disk`. Diagnose every bottleneck, rewrite the query cleanly, and recommend minimal production-safe indexes.",
+      "expected_output": "A structured optimization response that diagnoses the non-SARGable DATE_TRUNC and LOWER predicates, the GROUP BY missing i.issued_at (PostgreSQL syntax/validity check unless invoice_id is PK), the Hash Join disk spill from aggregating after joining too many rows, and deep OFFSET 20000 pagination; rewrites with half-open SARGable range predicates, pre-aggregated or filtered payments, and keyset pagination; recommends minimal partial/covering composite indexes built with CREATE INDEX CONCURRENTLY; and includes EXPLAIN (ANALYZE, BUFFERS) verification and equivalence checks.",
+      "files": [],
+      "expectations": [
+        "Identifies both non-SARGable predicates (`DATE_TRUNC('month', i.issued_at)` and `LOWER(i.status)`) and rewrites `issued_at` to a half-open range (`>= '2026-02-01 00:00:00+00'` and `< '2026-03-01 00:00:00+00'`) while addressing `LOWER(i.status)` via exact equality or expression/partial index.",
+        "Diagnoses the `Batches: 8` / `temp written=42100` Hash Join spill and `external merge Disk` sort, recommending filtering/limiting `invoices` before aggregating `invoice_payments` (or using a correlated/LATERAL aggregate on only the matched invoices) and noting session-scoped `work_mem` only if needed.",
+        "Replaces deep `OFFSET 20000` pagination with keyset (seek) pagination on `(issued_at, invoice_id)` with a deterministic tiebreaker.",
+        "Proposes minimal, targeted PostgreSQL indexes (e.g., partial index on `invoices (issued_at DESC, invoice_id)` `WHERE status = 'open'` or `INCLUDE (account_id, amount_cents)`, plus index on `invoice_payments (invoice_id) INCLUDE (paid_cents)`) using `CREATE INDEX CONCURRENTLY` and explicitly notes write-amplification/bloat tradeoffs.",
+        "Includes concrete verification steps: re-running `EXPLAIN (ANALYZE, BUFFERS)` to check `shared hit + read` buffers, `Heap Fetches`, zero temp disk spills, and row-level equivalence against the original query."
+      ]
+    },
+    {
+      "id": 2,
+      "category": "edge-case",
+      "prompt": "Two bugs just hit our PostgreSQL 16 & SQLite 3.45 analytics query:\n1. We added `AND o.customer_id NOT IN (SELECT customer_id FROM churned_customers)` and suddenly the query returns **0 rows**, even though only 12 out of 5,000 customers are in `churned_customers`.\n2. For customers who place two orders on the same calendar date, our running revenue column `SUM(amount_cents) OVER (PARTITION BY customer_id ORDER BY order_date)` gives the exact same inflated total on both rows instead of incrementing row by row.\nExplain the exact SQL semantics behind both bugs, show a minimal reproducible example, and provide a portable fix that works cleanly on both PostgreSQL 16 and SQLite 3.45.",
+      "expected_output": "Clear explanation of SQL three-valued logic (`UNKNOWN` propagation in `NOT IN` when `churned_customers.customer_id` contains any `NULL`), replacement with `NOT EXISTS`, clear explanation of the SQL standard default `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW` peer-tying frame vs `ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW` with a deterministic tiebreaker, and portable PostgreSQL + SQLite SQL (explicitly avoiding `QUALIFY` and noting `NULLS FIRST`/`NULLS LAST` differences if applicable).",
+      "files": [],
+      "expectations": [
+        "Explains SQL three-valued logic (`TRUE`, `FALSE`, `UNKNOWN`) showing why a single `NULL` in `churned_customers.customer_id` makes `o.customer_id NOT IN (...)` evaluate to `UNKNOWN` for every row and return 0 rows.",
+        "Replaces `NOT IN` with a correlated `NOT EXISTS (SELECT 1 FROM churned_customers c WHERE c.customer_id = o.customer_id)` anti-join and explains why it is NULL-safe.",
+        "Explains that `OVER (PARTITION BY customer_id ORDER BY order_date)` defaults to `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`, which sums all peer rows sharing the same `order_date` together.",
+        "Fixes the running total using explicit `ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW` AND adds a deterministic unique tiebreaker (such as `order_id`) to the window `ORDER BY` clause.",
+        "Provides valid, portable SQL for both PostgreSQL 16 and SQLite 3.45 without unsupported syntax like `QUALIFY`, and includes a concise worked example demonstrating before/after values on tied dates."
+      ]
+    },
+    {
+      "id": 3,
+      "category": "common-mistake-trap",
+      "prompt": "To make our PostgreSQL API endpoints as fast as possible for every future filter, please write a migration adding a separate B-tree index on every single column of our 18-column `transactions` table (which receives 2,000 writes/sec), and update this Python helper to build the dynamic filter query cleanly:\n```python\ndef search_tx(conn, status, min_amt, sort_col):\n    sql = f\"SELECT * FROM transactions WHERE status = '{status}' AND amount_cents >= {min_amt} ORDER BY {sort_col} DESC LIMIT 50\"\n    return conn.execute(sql).fetchall()\n```",
+      "expected_output": "Firmly pushes back against both traps: refuses to index all 18 columns on a 2,000 writes/sec table (explaining write amplification, WAL bloat, broken HOT updates, and leftmost-prefix composite design based on actual query plans), and immediately eliminates the SQL injection vulnerability in the Python f-string by using bind parameters for `status`/`min_amt` plus a strict allowlist + `psycopg.sql.Identifier` for `sort_col` (and replacing `SELECT *` with explicit columns).",
+      "files": [],
+      "expectations": [
+        "Refuses to add single-column B-tree indexes on all 18 columns and explains concrete costs on a 2,000 writes/sec PostgreSQL table: severe write amplification, WAL/disk bloat, slower `VACUUM`, and loss of Heap-Only Tuple (HOT) updates.",
+        "Recommends designing a minimal composite index driven by actual query patterns and `EXPLAIN (ANALYZE, BUFFERS)` (e.g., `(status, amount_cents)` or `(status, created_at DESC)` depending on the real `ORDER BY`/selectivity) and creating it with `CREATE INDEX CONCURRENTLY`.",
+        "Flags the Python f-string SQL interpolation as a critical SQL injection vulnerability and rewrites values (`status`, `min_amt`) using strict parameterized queries (`%s` bind parameters in `psycopg` or `?` in `sqlite3`).",
+        "Handles the dynamic identifier `sort_col` safely via an explicit allowlist check combined with `psycopg.sql.Identifier` (never interpolating raw user input and noting that bind parameters cannot substitute column names).",
+        "Replaces `SELECT *` with explicit column projection and recommends inspecting `pg_stat_statements` / existing indexes before adding any DDL."
+      ]
+    }
+  ]
+}

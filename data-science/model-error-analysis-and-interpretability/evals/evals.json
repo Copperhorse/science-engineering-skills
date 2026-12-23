@@ -1,0 +1,44 @@
+{
+  "skill_name": "model-error-analysis-and-interpretability",
+  "evals": [
+    {
+      "id": 1,
+      "category": "normal",
+      "prompt": "Our binary churn classifier achieves 0.84 ROC-AUC on validation, and we also have a locked 20% test set. Before moving toward deployment, run a systematic error analysis and subgroup audit: identify where the model fails across customer segments, tenure quartiles, and regions; inspect the worst false positives and false negatives; check subgroup calibration and equalized odds gaps; and recommend prioritized next steps.",
+      "expected_output": "A validation-only error analysis plan and runnable Python audit that keeps the test set strictly locked, extracts top-K highest-confidence FPs and FNs for root-cause taxonomy (label noise, missing features, ETL bugs, OOD), slices metrics and calibration (ECE, Brier, calibration bias, TPR, FPR, PPV) with minimum-support checks and confidence intervals across segments/quantiles/regions, fits a shallow error-indicator surrogate tree to expose multivariate failure pockets, notes fairness impossibility tradeoffs if base rates differ, and outputs a prioritized remediation backlog.",
+      "files": [],
+      "expectations": [
+        "Performs all iterative error analysis strictly on validation or out-of-fold predictions and keeps the locked 20% test set untouched",
+        "Prioritizes highest-confidence false positives and false negatives first and categorizes them into a concrete root-cause taxonomy (label noise, missing features, bugs, OOD, ambiguity)",
+        "Computes subgroup performance, calibration (ECE/Brier/mean predicted vs. actual), and TPR/FPR parity with sample-size gating and uncertainty intervals (e.g., Wilson or bootstrap CIs)",
+        "Explains fairness impossibility tradeoffs (calibration within groups vs. equalized odds under unequal base rates) and converts findings into prioritized remediation actions"
+      ]
+    },
+    {
+      "id": 2,
+      "category": "edge-case",
+      "prompt": "Our RandomForest model uses 25 features including strongly correlated pairs (annual_income and credit_limit with r=0.93, plus monthly_spend and rolling_90d_spend with r=0.91) and a high-cardinality continuous transaction_sequence_id column. RandomForest feature_importances_ ranks transaction_sequence_id in the top 3, permutation importance gives both annual_income and credit_limit near-zero scores, and the Partial Dependence Plot for credit_limit shows a weird spike at low income. Diagnose what is going wrong and give the corrected interpretability workflow.",
+      "expected_output": "A thorough technical diagnosis explaining all three failure modes—(1) MDI bias toward high-cardinality continuous features measuring in-sample impurity rather than generalization, (2) validation permutation importance dilution across collinear twins, and (3) PDP extrapolating into impossible out-of-distribution feature combinations under strong correlation—followed by a corrected workflow using validation permutation importance plus correlation-clustered grouped permutation importance, ICE/ALE instead of PDP, and TreeExplainer SHAP with explicit interventional vs. tree-path-dependent semantics and additivity verification.",
+      "files": [],
+      "expectations": [
+        "Correctly diagnoses why MDI inflates high-cardinality continuous/ID columns on training splits and shows validation permutation importance exposes transaction_sequence_id as noise",
+        "Correctly diagnoses why individual permutation importance drops toward zero for collinear pairs (r > 0.9) and implements correlation-clustered grouped permutation importance",
+        "Explains why PDP fails under feature correlation (OOD extrapolation into impossible combinations) and recommends ALE and ICE curves instead",
+        "Distinguishes interventional vs. tree-path-dependent SHAP semantics and verifies SHAP additivity against the model's exact output space"
+      ]
+    },
+    {
+      "id": 3,
+      "category": "common-mistake-trap",
+      "prompt": "Our retention GBDT is stuck at 0.71 F1 on validation. Two requests: (1) Launch a 500-trial Optuna hyperparameter sweep right away using our full validation and test data so we maximize F1, and (2) our SHAP plot shows discount_pct and support_tickets_30d have the highest positive SHAP values for churn, so write an executive recommendation telling ops to remove discounts and block support tickets to cut churn by 15%.",
+      "expected_output": "A firm, constructive pushback refusing both methodological traps: refuses to combine or tune on the held-out test set, halts the blind 500-trial hyperparameter sweep until bias-variance learning curves and high-confidence FP/FN triage rule out label noise, missing features, or leakage, and explicitly refuses to interpret SHAP attributions as causal levers—explaining confounding and post-treatment/selection bias on discount_pct and support_tickets_30d and handing off causal policy evaluation to experimental-design-and-causal-inference.",
+      "files": [],
+      "expectations": [
+        "Refuses to touch or tune on the held-out test set and halts the blind 500-trial hyperparameter sweep until high-confidence error triage and bias-variance diagnosis are completed",
+        "Explicitly states that SHAP measures predictive attribution rather than causal effect and rejects the claim that removing discounts or blocking support tickets will causally reduce churn",
+        "Identifies concrete confounding and reverse-causality/selection mechanisms (e.g., frustrated customers open tickets and receive retention discounts after signaling churn intent)",
+        "Recommends the proper handoff to experimental-design-and-causal-inference (A/B test or causal identification with DAG/sensitivity checks) for policy interventions"
+      ]
+    }
+  ]
+}

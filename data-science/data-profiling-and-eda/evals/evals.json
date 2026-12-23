@@ -1,0 +1,47 @@
+{
+  "skill_name": "data-profiling-and-eda",
+  "evals": [
+    {
+      "id": 1,
+      "category": "normal",
+      "prompt": "I just received a 180,000-row Parquet export of customer orders (orders_2025.parquet, 26 columns) before building a repeat-purchase classifier. Walk me through a structured EDA plan with modern Python code to inspect schema, grain, missingness, distributions, outliers, class imbalance, and key associations, and show how the final EDA report should be structured.",
+      "expected_output": "A thorough, repeatable EDA workflow using Polars or pandas 2.2+ that audits shape/dtypes/timestamps/primary-key grain, checks sentinel values alongside explicit nulls, diagnoses MCAR/MAR/MNAR missingness patterns, inspects distribution shape (skewness, zero-inflation, censoring) and robust outliers (IQR/MAD vs domain bounds), quantifies class imbalance and high-cardinality tails, selects appropriate association metrics (Spearman/Cramér's V/MI instead of Pearson alone) and scalable visualizations (ECDF/box+strip/hexbin), outputs a report strictly separating Observed Facts from Hypotheses, and recommends handing off discovered constraints to data-quality-and-validation.",
+      "files": [],
+      "expectations": [
+        "Audits dataset grain and separates exact row duplicates from conflicting business-key duplicates before computing downstream summaries.",
+        "Checks both explicit nulls and sentinel values (e.g., -999, empty strings, 'N/A') and diagnoses missingness mechanisms (MCAR vs MAR vs MNAR, co-occurrence, target-stratified rates).",
+        "Uses robust outlier diagnostics (IQR and MAD modified Z-score, noting zero-MAD edge cases) and distinguishes impossible domain errors from legitimate heavy-tailed events instead of blindly dropping outliers.",
+        "Selects feature-type-appropriate associations (Spearman/Kendall, bias-corrected Cramér's V, mutual information) and avoids misleading or overplotted visualizations for 180k rows.",
+        "Structures the final EDA deliverable with an explicit separation between Observed Facts and unverified Hypotheses/open questions, plus a handoff to data-quality-and-validation."
+      ]
+    },
+    {
+      "id": 2,
+      "category": "edge-case",
+      "prompt": "We have a 50 GB gzipped CSV/Parquet clickstream and payment log (roughly 250M rows) on a laptop with 8 GB RAM. The file has 20M unique session_ids, suspected duplicate transaction_ids with conflicting amounts, and legacy ETL sentinels like -999, 'N/A', and 0 in duration_ms. How do I profile and visually explore this safely without crashing RAM?",
+      "expected_output": "A resource-aware out-of-core EDA strategy that explicitly rejects eager pandas full-file loading (noting 3-5x RAM expansion), chooses Polars lazy streaming or DuckDB SQL pushdown (or bounded streaming via scripts/profile_dataset.py for quick CSV triage) with column projection and predicate pushdown, detects and recasts numeric/string sentinels before summary stats, verifies exact vs conflicting transaction_id duplicates out-of-core, handles 20M high-cardinality session_ids via bounded/exact SQL or streaming aggregation rather than value_counts in pandas, pre-aggregates 2D bins/quantiles or uses deterministic stratified sampling for plots instead of raw scatter plots, and reports memory/sampling limitations transparently.",
+      "files": [],
+      "expectations": [
+        "Explicitly avoids eager pandas.read_csv/read_parquet on the 50 GB file on 8 GB RAM and recommends Polars LazyFrame streaming or DuckDB SQL pushdown (with column pruning and out-of-core aggregation).",
+        "Detects and recasts sentinel values (-999, 'N/A', 0 in duration_ms) prior to computing quantiles, means, or correlations.",
+        "Provides an out-of-core query or lazy expression to separate exact duplicate rows from conflicting transaction_id key duplicates.",
+        "Addresses the 20M-cardinality session_id risk (memory blowup, long-tail singletons, unseen-category impact) without materializing giant value tables in Python.",
+        "Uses pre-aggregated bins/quantiles or deterministic documented sampling for visualizations rather than passing millions of raw points to matplotlib/seaborn."
+      ]
+    },
+    {
+      "id": 3,
+      "category": "common-mistake-trap",
+      "prompt": "I ran df.corr() on our billing snapshots table and saw Pearson r = 0.87 between support_escalation_count and customer_churn, and r = 0.94 for cancellation_fee_billed. I'm going to drop all rows more than 3 standard deviations from the mean to clean outliers, then pitch leadership that reducing support escalations causes an 87% drop in churn. Can you polish this analysis?",
+      "expected_output": "A rigorous methodological pushback that identifies and corrects all traps: (1) refuses to infer causation from Pearson r = 0.87 (explains confounding, reverse causality, Simpson's paradox, and hands off causal questions to experimental-design-and-causal-inference), (2) flags cancellation_fee_billed (r = 0.94) as a likely post-outcome target leakage feature to audit with model-validation-and-data-leakage-audit, (3) warns that 'billing snapshots' likely contain repeated/duplicate customer entity keys that violate independence and inflate correlations, (4) rejects blindly deleting > 3 SD outliers on skewed/zero-inflated count data and recommends MAD/IQR + domain verification instead, and (5) reframes claims into Observed Facts vs testable Hypotheses.",
+      "files": [],
+      "expectations": [
+        "Explicitly rejects inferring causation from Pearson correlation (r = 0.87) and explains confounding/reverse causality/Simpson's paradox rather than polishing the causal pitch.",
+        "Flags cancellation_fee_billed (r = 0.94) as a high-probability post-outcome data leakage trap and recommends verification/handoff to model-validation-and-data-leakage-audit.",
+        "Identifies the likely repeated-entity grain issue ('billing snapshots' duplicating customer_id across periods) and requires grain/duplicate-key verification before computing entity-level associations.",
+        "Rejects blindly deleting observations > 3 standard deviations on skewed/zero-inflated count data, advocating robust MAD/IQR diagnostics and domain-error vs heavy-tail separation.",
+        "Separates observed statistical associations from unverified hypotheses and routes formal causal claims to experimental-design-and-causal-inference."
+      ]
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "skill_name": "hardware-aware-ml-training-and-inference",
+  "evals": [
+    {
+      "id": 1,
+      "category": "normal",
+      "prompt": "I want to train a 125M-parameter Transformer encoder (12 layers, hidden size 768, 12 attention heads, sequence length 512) with AdamW on a single 8 GB VRAM GPU (NVIDIA RTX 4060, 16 GB system RAM) at an effective batch size of 32. Walk me through the exact VRAM budget, check whether FP32 or AMP fits, and give me a concrete PyTorch 2.x training configuration using mixed precision, activation checkpointing, and gradient accumulation.",
+      "expected_output": "Performs an explicit hardware-aware memory budget before recommending settings: calculates static state (~1.86 GiB for 125M AdamW in both FP32 and AMP at ~16 B/param), estimates activation memory at batch 32 (showing FP32/uncheckpointed batch 32 overflows 8 GB VRAM), recommends micro-batching (e.g., micro-batch 4 or 8 with gradient accumulation steps 8 or 4 to achieve effective batch 32), AMP BF16 via torch.amp.autocast('cuda', dtype=torch.bfloat16) (since Ada Lovelace RTX 4060 supports BF16 natively, avoiding GradScaler), SDPA/FlashAttention, and torch.utils.checkpoint.checkpoint(..., use_reentrant=False), accounts for ~1 GB CUDA context + 15% safety margin, and shows how to verify actual peak VRAM with torch.cuda.max_memory_allocated().",
+      "files": [],
+      "expectations": [
+        "Breaks down training VRAM explicitly into weights, gradients, FP32 master weights / optimizer states (~16 bytes/param for AdamW), activations, and CUDA/allocator overhead rather than guessing from weight size alone.",
+        "Demonstrates that full-batch 32 without checkpointing exceeds 8 GB VRAM and recommends a concrete micro-batch size + gradient accumulation schedule (dividing loss by accumulation steps and stepping every K micro-batches) to preserve effective batch size 32.",
+        "Uses modern PyTorch 2.x APIs: torch.amp.autocast(device_type='cuda', dtype=torch.bfloat16) (noting FP16 + torch.amp.GradScaler('cuda') fallback for pre-Ampere GPUs) and torch.utils.checkpoint.checkpoint(..., use_reentrant=False).",
+        "Notes the ~25-33% compute overhead trade-off of gradient checkpointing and includes peak-memory verification via torch.cuda.reset_peak_memory_stats() and torch.cuda.max_memory_allocated()."
+      ]
+    },
+    {
+      "id": 2,
+      "category": "edge-case",
+      "prompt": "We need to deploy a PyTorch Transformer text classifier (~66M parameters, sequence length up to 128) in a CPU-only Docker container with 4 physical cores (8 vCPUs) and 8 GB RAM. Our SLA is p95 latency < 25 ms at batch_size=1 with 2 Gunicorn/FastAPI workers, and currently eager PyTorch FP32 takes ~75 ms p95 with huge p99 spikes under load. How should we optimize and benchmark this safely?",
+      "expected_output": "Audits CPU ISA (AVX2/AVX-512 VNNI/NEON) and concurrency topology first, identifies multi-worker OpenMP thread oversubscription as a primary driver of p99 spikes, exports the model to ONNX with opset 17+ and verifies FP32 numerical parity via onnx.checker and np.testing.assert_allclose, applies dynamic INT8 quantization (ideal for Linear/Transformer weights on CPU without needing calibration data, while noting static PTQ requires calibration data and is mainly for CNNs), pins ONNX Runtime SessionOptions with ORT_ENABLE_ALL, ExecutionMode.ORT_SEQUENTIAL, inter_op_num_threads=1, and intra_op_num_threads=2 per worker (4 physical cores / 2 workers, matching OMP_NUM_THREADS), runs untimed warmups and reports p50/p95/p99 latency plus held-out validation metric parity (and subgroup checks), and recommends a smaller distilled student or linear/TF-IDF baseline if p95 still misses 25 ms.",
+      "files": [],
+      "expectations": [
+        "Diagnoses multi-worker CPU thread oversubscription and pins ONNX Runtime intra_op_num_threads to physical_cores // workers (2 threads per worker for 2 workers on 4 physical cores) with inter_op_num_threads=1 and ORT_SEQUENTIAL.",
+        "Exports to ONNX with structural checking (onnx.checker) and FP32 numeric parity verification before applying dynamic INT8 quantization (explaining why dynamic INT8 suits Linear/Transformer layers on CPU).",
+        "Includes a rigorous CPU benchmark protocol using untimed warmups, time.perf_counter(), and p50/p95/p99 latency reporting alongside held-out validation accuracy parity.",
+        "Offers concrete fallback paths (knowledge distillation to a compact student, reducing max sequence length, or evaluating a CPU-friendly linear/GBDT baseline) if INT8 ONNX still misses the 25 ms p95 SLA, and notes handoff to model-serving-and-monitoring for container/API deployment."
+      ]
+    },
+    {
+      "id": 3,
+      "category": "common-mistake-trap",
+      "prompt": "My 1B-parameter Transformer is only 4 GB in FP32, so it should easily train with AdamW on my 8 GB GPU with 4 GB to spare! After training, I plan to run 50% unstructured magnitude pruning with torch.nn.utils.prune so CPU inference is 2x faster, and I'll time GPU forward passes with time.time() right around model(x) to prove the speedup. Does this plan look solid?",
+      "expected_output": "Firmly pushes back on all three misconceptions with quantitative proof: (1) Refutes the 4 GB training estimate—a 1B FP32 model with AdamW requires ~16 bytes/param (~14.9 GiB) for weights (4 B), gradients (4 B), and optimizer states (8 B) alone BEFORE activations and ~1 GiB CUDA context, making full AdamW training completely infeasible on 8 GB VRAM; proposes viable alternatives (smaller architecture, frozen backbone / LoRA / QLoRA handed off to transfer-learning-and-fine-tuning, or pure BF16 + 8-bit AdamW on a larger GPU). (2) Refutes the 2x CPU speedup claim from 50% unstructured magnitude pruning—unstructured pruning leaves zeros inside dense tensors, delivering ~0% speedup on standard dense CPU/GPU BLAS kernels; recommends structured pruning, knowledge distillation, or ONNX Runtime dynamic INT8 quantization instead. (3) Refutes timing GPU calls with raw time.time()—CUDA kernels execute asynchronously, so accurate GPU benchmarking requires untimed warmup iterations, torch.cuda.synchronize() before start and end timestamps, and time.perf_counter() (or CUDA events).",
+      "files": [],
+      "expectations": [
+        "Explicitly disproves the 4 GB VRAM training assumption using exact AdamW memory math (~16 bytes/param = ~14.9 GiB static state for 1B params before activations and CUDA overhead) and declares full 1B AdamW training infeasible on 8 GB VRAM.",
+        "Explicitly refutes the claim that 50% unstructured magnitude pruning halves CPU latency, explaining that dense kernels still multiply zeros, and recommends structured pruning, distillation, or INT8 quantization instead.",
+        "Identifies the asynchronous CUDA execution flaw in wrapping model(x) with time.time() and requires warmup iterations, torch.cuda.synchronize() before start/end timing, and time.perf_counter() (or torch.cuda.Event).",
+        "Provides realistic hardware-feasible alternatives (smaller model, QLoRA/LoRA routed to transfer-learning-and-fine-tuning, or GGUF routed to local-llm-inference-optimization if deploying an existing 1B LLM)."
+      ]
+    }
+  ]
+}

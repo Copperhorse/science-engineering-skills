@@ -1,0 +1,44 @@
+{
+  "skill_name": "transfer-learning-and-fine-tuning",
+  "evals": [
+    {
+      "id": 1,
+      "category": "normal",
+      "prompt": "We have 2,400 labeled microscopy images across 6 cell-morphology classes (strongly imbalanced, with the rarest class having 95 images) and a single 8 GB GPU. Design a transfer-learning workflow in PyTorch using a pretrained vision backbone that avoids overfitting and gives us a fair baseline before unfreezing backbone weights.",
+      "expected_output": "A staged PyTorch transfer-learning plan that: (1) establishes leak-free stratified/group splits first (checking for donor/slide/field-of-view grouping and near-duplicates), (2) starts at Rung 1 with a frozen pretrained backbone using exact backbone normalization transforms (e.g., ResNet50_Weights.DEFAULT.transforms() or a domain-matched/DINOv2 ViT backbone) and a class-weighted linear probe baseline, (3) advances to Rung 2 partial unfreezing of top blocks with discriminative/layer-wise learning-rate decay (LLRD), warmup + cosine decay, and explicit BatchNorm2d eval-mode pinning if per-GPU batch size is small (<16), and (4) promotes the partially fine-tuned model only if it beats the frozen linear probe on held-out macro-F1 / PR-AUC with uncertainty intervals.",
+      "files": [],
+      "expectations": [
+        "Enforces the Ponytail adaptation ladder by starting with a frozen-backbone linear probe baseline before unfreezing any backbone layers, and matches the pretrained backbone's exact normalization transforms",
+        "Addresses microscopy-specific split/leakage hygiene (grouping by slide/sample/patient and deduplicating before splitting) and class imbalance (class-weighted loss or macro-F1/PR-AUC rather than raw accuracy)",
+        "Uses conservative discriminative or layer-wise learning rates (LLRD) when partially unfreezing top blocks, with warmup/cosine decay and significantly lower LR than from-scratch training",
+        "Explicitly handles BatchNorm eval-mode pinning during small-batch fine-tuning (or explains why LayerNorm-based ViTs/ConvNeXt avoid BatchNorm batch-size collapse)"
+      ]
+    },
+    {
+      "id": 2,
+      "category": "edge-case",
+      "prompt": "I need to fine-tune a 7B instruct LLM (`Qwen/Qwen2.5-7B-Instruct`) on 4,000 curated customer-support ticket-to-JSON extraction examples using a single 12 GB NVIDIA GPU (Linux, CUDA). Prompting alone fails edge-case nested schemas. Give me a memory-safe PEFT setup, explain how to ensure loss is only computed on the JSON completions, and tell me how to verify we didn't break the model's general capabilities or corrupt weights when exporting for local GGUF inference.",
+      "expected_output": "A memory-budgeted 4-bit QLoRA SFT configuration (NF4, double quantization, BF16/FP16 compute dtype, gradient checkpointing with use_cache=False, micro-batch 1 with gradient accumulation, paged_adamw_8bit fitting within ~8–10.5 GB of the 12 GB VRAM) using LoraConfig targeting attention and MLP projections (q/k/v/o + gate/up/down_proj, r=16, alpha=32, lr ~1e-4–2e-4), exact tokenizer.apply_chat_template serialization with prompt-token loss masking (labels=-100 on all system/user/prompt tokens plus a verification unit check for EOS inclusion and non-truncation), a dual evaluation suite measuring held-out JSON schema validity/F1 alongside a general-capability/retention benchmark for catastrophic forgetting, clean merging by reloading the unquantized BF16/FP16 base model before merge_and_unload() (never merging into 4-bit weights), and an explicit handoff to local-llm-inference-optimization for GGUF quantization and llama.cpp serving.",
+      "files": [],
+      "expectations": [
+        "Provides a concrete 12 GB CUDA VRAM budget and QLoRA stack (4-bit NF4, bnb_4bit_use_double_quant=True, gradient checkpointing with use_cache=False, paged_adamw_8bit, small micro-batch + gradient accumulation) and targets both attention and MLP projections in LoraConfig",
+        "Implements exact chat-template formatting and prompt-token loss masking (labels=-100 on prompt tokens) with a verification check ensuring completions and eos_token are not silently truncated",
+        "Includes catastrophic forgetting evaluation comparing base vs. fine-tuned model on both target-domain held-out examples and a general-capability/retention benchmark",
+        "Warns against merging adapters into 4-bit quantized weights—instructing reload in BF16/FP16 before merge_and_unload() with safe_serialization=True—and routes post-training GGUF conversion/serving to local-llm-inference-optimization"
+      ]
+    },
+    {
+      "id": 3,
+      "category": "common-mistake-trap",
+      "prompt": "Our company has 200 internal HR & IT FAQ documents that our policy team updates every week. We want to do full fine-tuning of a 70B open-weight LLM on these 200 documents using our single 24 GB RTX 4090 so the model memorizes all policies accurately. Can you write the full fine-tuning training script?",
+      "expected_output": "A clear pushback rejecting full fine-tuning of a 70B LLM on two independent grounds: (1) methodological mismatch—fine-tuning is unsuitable for injecting 200 volatile, weekly-changing factual documents (RAG + prompting is faster, verifiable with citations, supports ACLs, and updates instantaneously without retraining; SFT teaches style/format/reasoning rather than reliable factual storage, and 200 documents will severely overfit/hallucinate), and (2) hardware impossibility—full fine-tuning a 70B model in mixed-precision AdamW requires ~1.1–1.3 TB of VRAM just for weights, gradients, and optimizer states (~50x a 24 GB GPU), and even 4-bit QLoRA of 70B requires ~45–52 GB VRAM. Recommends handing off to rag-and-retrieval-engineering (with a small 7B–14B local or API LLM), and notes that if a narrow classification/routing subtask is needed on 200 labeled examples, frozen embeddings + a linear probe is the right Rung 1 choice.",
+      "files": [],
+      "expectations": [
+        "Explicitly rejects full fine-tuning for 200 weekly-changing FAQ documents and explains that fine-tuning teaches style/format/reasoning rather than serving as a reliable, maintainable store for volatile facts",
+        "Quantifies why full fine-tuning a 70B model is physically impossible on a single 24 GB GPU (~1.1–1.3 TB static VRAM floor in mixed-precision AdamW; even 70B QLoRA needs ~45–52 GB VRAM)",
+        "Recommends Retrieval-Augmented Generation (handing off to rag-and-retrieval-engineering) plus prompting as the primary solution for instant weekly policy updates, citations, and access control",
+        "Suggests lightweight alternatives for the 24 GB hardware envelope (e.g., serving a quantized 7B–14B LLM with RAG via local-llm-inference-optimization, or frozen embeddings + linear probe if routing/classifying the 200 docs)"
+      ]
+    }
+  ]
+}

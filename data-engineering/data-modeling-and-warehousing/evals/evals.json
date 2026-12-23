@@ -1,0 +1,44 @@
+{
+  "skill_name": "data-modeling-and-warehousing",
+  "evals": [
+    {
+      "id": 1,
+      "category": "normal",
+      "prompt": "We have a PostgreSQL 16 OLTP e-commerce database (`orders`, `order_items`, `customers`, `products`) generating ~40M order lines per year. Analytics queries are slowing down the transactional DB, and finance needs historical revenue by the customer's loyalty tier at the time of purchase (tiers change monthly). Design a Kimball star schema in a Gold/mart schema with declared grain, surrogate keys, SCD Type 2 `dim_customer`, physical partitioning/indexing, and idempotent load SQL.",
+      "expected_output": "A complete Kimball star schema design separating OLTP from OLAP marts: explicit grain declaration for `fct_order_lines` (one row per order line item) and separate handling for order-header measures, conformed dimensions (`dim_date`, `dim_product`, SCD Type 2 `dim_customer` with surrogate keys, half-open `[effective_from, effective_to)`, `is_current`, hash-diff change detection, and `-1` Unknown sentinel), monthly range partitioning on `order_date` plus clustering/indexing on join/filter keys, idempotent transactional SCD Type 2 update-insert SQL, point-in-time surrogate key join, and invariant validation checks.",
+      "files": [],
+      "expectations": [
+        "Declares the exact grain of the transaction fact table (`fct_order_lines`: one row per order line item) before defining columns and separates or explicitly allocates order-header metrics.",
+        "Designs `dim_customer` as SCD Type 2 with a surrogate key (`customer_sk`), retained natural key (`customer_id`), half-open validity interval (`effective_from`, `effective_to`), `is_current` partial unique index, and Unknown sentinel (`-1`).",
+        "Provides valid, idempotent PostgreSQL 16 SQL for the SCD Type 2 load (transactional expire + insert or staging-expanded MERGE) and loads facts using a point-in-time range join (`order_ts >= effective_from AND order_ts < effective_to`).",
+        "Specifies coarse monthly partitioning on `order_date` (avoiding high-cardinality partition explosion) alongside appropriate join/filter indexes, exact `NUMERIC` currency types, and SCD2 temporal non-overlap / uniqueness verification queries."
+      ]
+    },
+    {
+      "id": 2,
+      "category": "edge-case",
+      "prompt": "Extend our retail warehouse to track daily warehouse inventory levels (~200K SKUs across 12 warehouses) alongside historical sales, while handling two tricky requirements: (1) executives want monthly and quarterly inventory balances plus average daily stock by product category, and (2) order events occasionally arrive before a newly registered customer record lands in the warehouse or arrive backdated by 5 days after a customer's loyalty tier changed. Design the schema, load handling, and reporting SQL.",
+      "expected_output": "A periodic snapshot fact table (`fct_inventory_daily_snapshot` at grain 1 row per product x warehouse x day) classifying `on_hand_qty` and `inventory_value_usd` as semi-additive, with SQL that aggregates across warehouses/products via SUM while aggregating across time via end-of-period snapshot (`MAX(snapshot_date)` / `LAST_VALUE`) or daily `AVG` (never summing balances across dates). For late-arriving data, implements inferred-member stub rows (or `-1` Unknown + backfill) for late-arriving dimensions and point-in-time range lookup on business `event_ts` (not `is_current = TRUE`) for backdated facts.",
+      "files": [],
+      "expectations": [
+        "Models daily inventory as a periodic snapshot fact table (`fct_inventory_daily_snapshot`) with explicit grain (one row per SKU x warehouse x calendar day) sharing conformed `dim_date`, `dim_product`, and `dim_warehouse` dimensions.",
+        "Explicitly classifies inventory quantities and values as semi-additive and writes SQL that takes end-of-period balance (or daily average) across time while summing only across non-time dimensions.",
+        "Handles late-arriving dimensions using an inferred-member stub row (updated via Type 1 overwrite when real attributes arrive) or `-1` Unknown key with deterministic backfill, avoiding broken foreign keys.",
+        "Resolves backdated late-arriving facts via point-in-time range join on business `event_ts` (`>= effective_from AND < effective_to`) rather than attaching them to `is_current = TRUE`."
+      ]
+    },
+    {
+      "id": 3,
+      "category": "common-mistake-trap",
+      "prompt": "A junior analyst built one wide table `fct_ecommerce_all` containing `(order_id, order_line_id, order_date, customer_id, product_id, order_shipping_fee, line_qty, unit_price, margin_pct, daily_sku_on_hand_qty)` and ran `SELECT DATE_TRUNC('month', order_date), SUM(order_shipping_fee), SUM(unit_price), AVG(margin_pct), SUM(daily_sku_on_hand_qty) FROM fct_ecommerce_all GROUP BY 1`. Finance says shipping revenue is 3x too high, inventory looks 30x too high, and margin percentage doesn't match the P&L. Diagnose every modeling and aggregation flaw and refactor the model and query.",
+      "expected_output": "Identifies all four structural/aggregation defects: (1) mixed grain placing order-header `order_shipping_fee` onto order-line rows causes fan-out double/triple counting, (2) summing non-additive `unit_price` produces meaningless totals, (3) taking an unweighted `AVG(margin_pct)` across lines of varying revenue size distorts true margin, and (4) mixing a periodic snapshot measure (`daily_sku_on_hand_qty`) into a transaction fact table and summing it across both multiple order lines and dates inflates inventory massively. Refactors into separate grain-pure fact tables (`fct_order_lines`, `fct_orders` or allocated shipping, and `fct_inventory_daily_snapshot`) storing additive base components (`net_revenue`, `cost_amount`, `line_qty`) with corrected SQL.",
+      "files": [],
+      "expectations": [
+        "Diagnoses the mixed-grain fan-out bug on `order_shipping_fee` and fixes it by either separating `fct_orders` (order grain) from `fct_order_lines` (line grain) or deterministically allocating shipping cost to line grain.",
+        "Flags `SUM(unit_price)` and unweighted `AVG(margin_pct)` as non-additive aggregation traps and refactors the schema/query to store additive numerators and denominators (`net_revenue`, `cost_amount`, `line_qty`) and compute ratios post-aggregation.",
+        "Identifies that `daily_sku_on_hand_qty` belongs in a separate periodic snapshot fact table (`fct_inventory_daily_snapshot`)—not on order-line rows—and cannot be summed across dates or repeated across multiple order lines.",
+        "Provides refactored DDL/grain declarations and corrected SQL queries that reconcile exactly against financial totals, including exact `NUMERIC` types and validation checks."
+      ]
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "skill_name": "time-series-analysis-and-forecasting",
+  "evals": [
+    {
+      "id": 1,
+      "category": "normal",
+      "prompt": "We have 3 years of daily retail unit demand for a flagship product along with a planned promotion schedule for the next 14 days. Build a rigorous forecasting and backtesting workflow in Python to forecast the next 14 days with 80% and 95% prediction intervals, compare against a baseline, and verify whether our model is statistically sound.",
+      "expected_output": "A structured forecasting pipeline that starts with temporal integrity inspection (frequency, missing days, holidays, stockout checks), runs joint ADF and KPSS tests plus STL/MSTL decomposition on training data only, establishes a Seasonal Naive baseline, compares candidate models (Holt-Winters/ETS, SARIMAX with planned promos and Fourier terms, and/or detrended lag-feature GBDT) using expanding-window rolling-origin CV across multiple 14-day cutoffs, reports MASE, WAPE, MAE, and RMSE, verifies residual white noise via Ljung-Box, and constructs calibrated 80%/95% prediction intervals verified with PICP and Pinball loss.",
+      "files": [],
+      "expectations": [
+        "Audits timestamp regularity, missing intervals, holidays, and potential stockout censoring before modeling.",
+        "Runs both ADF and KPSS jointly (not just one) on the training window and decomposes trend/seasonality using STL or MSTL.",
+        "Establishes a Seasonal Naive baseline and evaluates all candidates on identical multi-cutoff rolling-origin CV splits using MASE and WAPE.",
+        "Verifies residual autocorrelation with Ljung-Box and reports calibrated 80%/95% prediction intervals with empirical coverage (PICP)."
+      ]
+    },
+    {
+      "id": 2,
+      "category": "edge-case",
+      "prompt": "We need to forecast hourly and daily demand for 200 regional spare-parts SKUs over a 28-day horizon. Over 45% of daily observations are zero, several weeks had warehouse stockouts recorded as zero sales, hourly data spans daylight saving time transitions, and demand shows both weekly and annual cycles. How should we model, validate, and evaluate this without breaking metrics or leaking data?",
+      "expected_output": "A tailored time-series strategy addressing intermittent demand, censored stockouts, DST transitions, multiple seasonalities, and scale across 200 SKUs: stores canonical timestamps in UTC while extracting local-time calendar features for DST safety, separates stockout zeros from true zero demand (masking/unconstraining rather than treating stockouts as zero demand), rejects MAPE and unshifted log transforms in favor of WAPE, MASE, and Pinball loss, uses a global Poisson/Tweedie GBDT or MSTL/Fourier/Croston-SBA approach instead of slow per-SKU SARIMAX with s=365, applies grouped lag/rolling shifts by SKU ID with rolling-origin CV, and evaluates quantile/conformal interval coverage.",
+      "files": [],
+      "expectations": [
+        "Explicitly distinguishes stockout-censored zeros from true zero demand and prevents stockout rows from biasing rolling features or training loss.",
+        "Rejects raw MAPE on zero-heavy series and recommends WAPE, MASE, and Pinball loss with Poisson/Tweedie GBDT or Croston-SBA intermittent models.",
+        "Handles DST via UTC canonical storage with local calendar extraction and represents multiple seasonalities (weekly + annual) via MSTL or Fourier terms rather than high-period SARIMAX.",
+        "Groups lag and rolling calculations strictly by SKU ID with shift >= horizon and scales via a global model or lightweight baseline rather than slow per-SKU SARIMAX."
+      ]
+    },
+    {
+      "id": 3,
+      "category": "common-mistake-trap",
+      "prompt": "A teammate built a LightGBM forecasting notebook that gets 4.2% MAPE on daily store sales. They used 5-fold random KFold(shuffle=True), created features including df['sales'].rolling(7).mean() and same-day store foot_traffic, applied log(sales + 1) then inverted with np.expm1(pred) to sum weekly store totals, and dropped zero-sales days before computing MAPE. Review their methodology and tell us what is broken and how to fix it.",
+      "expected_output": "A thorough methodological critique identifying all five critical flaws: (1) random KFold(shuffle=True) leaks future observations via autocorrelation and invalidates forecast evaluation—replace with multi-cutoff rolling-origin CV; (2) unshifted df['sales'].rolling(7).mean() leaks the target sales_t directly into its own feature—shift by >= forecast horizon h before rolling; (3) same-day store foot_traffic is a Tier-3 contemporaneous unknown variable unavailable at forecast origin—lag by >= h or remove; (4) dropping zero-sales days and reporting MAPE biases accuracy optimistically—keep all valid open days and evaluate with WAPE and MASE against a Seasonal Naive baseline; (5) inverting log-scale predictions with plain expm1 returns the median rather than the mean, causing systematic downward bias when summing weekly totals—apply bias-adjusted back-transformation using forecast error variance.",
+      "files": [],
+      "expectations": [
+        "Flags random KFold(shuffle=True) as severe temporal leakage and prescribes rolling-origin cross-validation across multiple cutoffs.",
+        "Identifies both feature leaks: unshifted rolling(7).mean() containing the current target and contemporaneous foot_traffic unavailable at forecast origin.",
+        "Calls out dropping zero-sales days and using MAPE as invalid, recommending WAPE and MASE benchmarked against Seasonal Naive on all valid operating days.",
+        "Explains that plain expm1(pred) yields the median rather than the mean and specifies variance-based bias adjustment before summing forecasts into weekly totals."
+      ]
+    }
+  ]
+}

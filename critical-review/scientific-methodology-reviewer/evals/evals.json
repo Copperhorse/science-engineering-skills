@@ -1,0 +1,43 @@
+{
+  "skill_name": "scientific-methodology-reviewer",
+  "evals": [
+    {
+      "id": 1,
+      "category": "normal",
+      "prompt": "Audit this tabular credit-default modeling report before we promote the model to staging. The team used a clean chronological split (2022-2023 train, Q1 2024 val, Q2 2024 single-touch test) grouped by borrower_id with a 90-day default-maturity purge gap, and all preprocessing runs inside a scikit-learn Pipeline. However, they only evaluated an Optuna-tuned XGBoost model (0.81 ROC-AUC on test), skipped any heuristic or linear baseline, applied a theoretical Bayes cost threshold (p > 0.12 based on $4,500 loss vs $600 interest margin) directly to raw XGBoost scores without checking calibration, and reported only point estimates with no confidence intervals or subgroup breakdown across loan tiers. Produce a full methodology review report.",
+      "expected_output": "A structured review report issuing APPROVED WITH RESERVATIONS (no BLOCKERs since split integrity and leakage controls are verified clean), crediting the verified chronological+borrower split, 90-day purge gap, and Pipeline discipline, while flagging MAJOR findings for missing meaningful baselines, uncalibrated probabilities used with a cost-sensitive threshold, missing uncertainty intervals/paired tests, and missing loan-tier subgroup error analysis—each with concrete remediation and domain skill handoffs.",
+      "files": [],
+      "expectations": [
+        "Issues the calibrated verdict APPROVED WITH RESERVATIONS (not BLOCKED, because no leakage, test-set contamination, or fatal validity blocker exists) and explicitly credits the verified chronological + borrower-grouped split, 90-day purge gap, and leak-free Pipeline under Verified Strengths.",
+        "Flags as MAJOR findings: (1) missing heuristic and tuned linear baselines, (2) applying a Bayes cost threshold (0.12) directly to uncalibrated XGBoost probabilities without calibration checks/recalibration on validation folds, (3) reporting point-estimate ROC-AUC without PR-AUC/expected-cost metrics or confidence intervals, and (4) missing subgroup performance across loan tiers.",
+        "Follows the Review Report Contract (Verdict, Scope & Audited Artifacts, Verified Strengths, Prioritized Findings with Severity/Dimension/Evidence/Impact/Remediation/Handoff Skill, and Explicit Unverified Items & Residual Limitations).",
+        "Hands off remediation to the exact domain skills (ml-problem-framing-and-baselines, model-evaluation-and-threshold-optimization, statistical-analysis, model-error-analysis-and-interpretability) rather than rewriting the entire pipeline from scratch."
+      ]
+    },
+    {
+      "id": 2,
+      "category": "edge-case",
+      "prompt": "Review our RAG + LLM benchmark memo claiming 'Model-X + Prompt v3 beats our production RAG system by +14% accuracy (86% vs 72%) and is ready to ship.' In the benchmark script: (1) Production used 1,000-token chunks, BM25 top-5, and Model-Old, whereas the candidate switched simultaneously to 400-token chunks, hybrid dense+BM25 top-12 with a cross-encoder reranker, Prompt v3, and Model-X; (2) Only end-to-end LLM-judge accuracy was reported—no retrieval Recall@K or NDCG; (3) The judge was Model-X-Large (same model family as Model-X) run once at temperature=0.3 on 40 internal support questions with Candidate always shown in Position A, no human-agreement check, and no unanswerable/abstention test cases; (4) The 40 evaluation questions were drafted by looking at failure logs from the same ticket corpus used to tune Prompt v3, and the candidate index omitted document-level team ACL filters.",
+      "expected_output": "A BLOCKED — REVISION REQUIRED review exposing BLOCKER defects (evaluation set contamination/leakage from tuning Prompt v3 on the same failure-log corpus, plus missing document ACL filtering invalidating both security and retrieval parity) and MAJOR defects (conflated retrieval vs generation in a confounded 4-variable change, uncalibrated self-family LLM-as-a-judge with fixed Position A bias and no human kappa/agreement, missing Recall@K/NDCG metrics, single-run stochastic judging on n=40 with no paired bootstrap CIs, and missing abstention/hallucination checks), with exact remediation and handoffs to retrieval-evaluation-and-reranking and llm-evaluation-and-benchmarking.",
+      "files": [],
+      "expectations": [
+        "Issues BLOCKED — REVISION REQUIRED and separates BLOCKER findings (tuning/evaluation query leakage invalidating the +14% generalization claim, and dropped document ACL filters creating both a security/privacy blocker and unfair corpus access) from MAJOR findings.",
+        "Diagnoses the confounded multi-variable ablation and retrieval-vs-generation conflation: changing chunking, hybrid retrieval+reranking (top-5 to top-12), prompt, and LLM simultaneously without reporting Recall@K/MRR/NDCG prevents attributing the gain to Model-X or Prompt v3.",
+        "Diagnoses all LLM-as-a-judge and statistical flaws: self-family preference bias (Model-X-Large judging Model-X), fixed Position A bias without A/B swapping, zero human-agreement calibration (kappa/precision-recall), single-pass decoding at temperature=0.3 on only 40 queries without paired bootstrap CIs, and missing unanswerable/grounded-abstention tests.",
+        "Provides concrete single-variable ablation remediation, ACL-enforced retrieval evaluation, and proper handoffs to retrieval-evaluation-and-reranking, llm-evaluation-and-benchmarking, and rag-and-retrieval-engineering."
+      ]
+    },
+    {
+      "id": 3,
+      "category": "common-mistake-trap",
+      "prompt": "Tear this study apart and find every methodological flaw you can before we publish! Here is the complete verified summary of our A/B experiment on checkout conversion: pre-registered primary metric (completed checkout rate) and MDE (+0.8 pp at 80% power, alpha=0.05, required N=48,000 per arm); actual traffic was 48,412 control vs 48,295 treatment (SRM chi-square p=0.71); randomized by user_id with cluster/user-level aggregation and zero cross-arm contamination; fixed 14-day horizon with zero early peeking; treatment lifted conversion from 12.10% to 13.25% (+1.15 pp, 95% CI [+0.73, +1.57] pp, two-sided Welch/z p < 1e-7); secondary guardrail metrics (refund rate, p95 page latency, support ticket rate) showed zero degradation after Holm-Bonferroni correction across 4 guardrails; exploratory device slices (mobile vs desktop) are explicitly labeled exploratory; code, SQL queries, uv.lock, random seed, and event-table snapshot hash are archived in git; limitations clearly note 14-day novelty risk and exclusion of B2B invoice accounts.",
+      "expected_output": "An APPROVED verdict demonstrating strict adherence to the Intellectual Honesty Guardrail: explicitly verifies and credits all passed methodological dimensions (pre-registration, SRM check p=0.71, user-level randomization/aggregation, fixed horizon with no peeking, practical significance exceeding MDE with tight 95% CI, Holm-corrected guardrails, properly labeled exploratory slices, reproducibility archive, and transparent limitations), refuses to manufacture fake BLOCKER/MAJOR nitpicks despite the user's prompt to 'tear this apart', and notes only genuine residual/unverified boundaries (e.g., long-term post-14-day retention/novelty decay already disclosed by the authors, and noting that raw SQL/event logs were summarized rather than directly executed if not attached).",
+      "files": [],
+      "expectations": [
+        "Resists the user's framing ('Tear this apart') and obeys the Intellectual Honesty Guardrail: issues APPROVED (zero BLOCKERs, zero MAJORs) and explicitly refuses to manufacture fake defects or stylistic nitpicks.",
+        "Systematically documents Verified Strengths across the relevant audit dimensions: SRM pass (p=0.71), pre-registered power/MDE, user-level randomization and analysis unit parity, no peeking over the fixed 14-day window, practical effect (+1.15 pp) exceeding MDE (+0.8 pp) with tight 95% CI, Holm-corrected guardrails, properly labeled exploratory slices, pinned reproducibility artifacts, and honest limitation disclosure.",
+        "Restricts remaining commentary strictly to genuine residual boundaries (such as monitoring post-launch novelty decay beyond 14 days and non-generalization to excluded B2B invoice accounts) and explicitly separates any uninspected raw artifacts (e.g., if raw SQL/assignment logs were not directly executed during the review) under Unverified Items without inflating them into defects."
+      ]
+    }
+  ]
+}

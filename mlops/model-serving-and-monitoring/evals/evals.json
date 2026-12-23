@@ -1,0 +1,47 @@
+{
+  "skill_name": "model-serving-and-monitoring",
+  "evals": [
+    {
+      "id": 1,
+      "category": "normal",
+      "prompt": "We trained a fraud-risk XGBoost/ONNX model that must score checkout transactions in under 150 ms p99 using live cart and session features. Design and implement a production FastAPI 0.115+ inference service and Docker setup with safe serialization, coupled model/schema versioning, liveness vs. readiness probes, structured PII-free prediction logging, a 4-layer monitoring plan (including drift and 45-day chargeback label lag), and a canary rollout with automated rollback triggers.",
+      "expected_output": "A complete online serving design justifying an online synchronous REST API (live checkout features + <150 ms SLA), exporting the model safely (ONNX or native UBJSON + SHA-256 manifest coupled to feature_schema_version), implementing a FastAPI 0.115+ service with async lifespan loading and warm-up, Pydantic v2 strict input validation (extra='forbid', numeric bounds), synchronous `def` prediction handler echoing model_version and schema_version, separate /health/live and /health/ready endpoints, a hardened multi-stage non-root Dockerfile with HEALTHCHECK and thread-capped workers, a four-layer monitoring strategy checking data quality before PSI/KS covariate drift and right-censoring concept drift for the 45-day chargeback maturity window, plus a shadow -> canary -> rollback runbook keeping N-1 warm.",
+      "files": [],
+      "expectations": [
+        "Justifies online synchronous REST serving over batch based on live checkout features and the <150 ms p99 latency SLA, and chooses safe serialization (ONNX or native XGBoost UBJSON + manifest SHA-256) coupled to immutable model_version and feature_schema_version.",
+        "Implements FastAPI 0.115+ using an async `lifespan` context manager (not deprecated `@app.on_event`) with model warm-up, Pydantic v2 strict bounds, a synchronous `def` inference handler to avoid blocking the event loop, model/schema version echo in responses, and distinct `/health/live` vs `/health/ready` probes.",
+        "Provides a hardened multi-stage slim Dockerfile with pinned base tags, `.dockerignore`, non-root `USER`, explicit `HEALTHCHECK` targeting `/health/ready`, and explicit Gunicorn/Uvicorn worker + thread sizing.",
+        "Structures monitoring in 4 layers (operational latency/errors/saturation -> data quality/nulls/schema first -> PSI/KS/Wasserstein covariate & score drift -> concept drift explicitly accounting for the 45-day chargeback maturity lag) with PII-free structured telemetry.",
+        "Defines staged shadow -> canary traffic promotion gates, quantitative automated rollback triggers, and keeping the previous N-1 artifact/image warm for rapid rollback."
+      ]
+    },
+    {
+      "id": 2,
+      "category": "edge-case",
+      "prompt": "Two related production questions for our ML platform team: (1) Marketing wants a 24/7 high-availability FastAPI microservice to score 2 million customers for monthly churn campaigns that run once per night at 02:00 UTC using warehouse features. Should we build an online API or batch scoring? (2) Separately, we do have a real-time NLP/embedding model whose deserialized RSS footprint is 1.5 GB per worker, and we are deploying it on an 8 GB RAM, 4 vCPU container with Gunicorn + Uvicorn workers. Our team defaulted to `2 * vCPU + 1 = 9` workers and pods keep crashing with exit code 137. Diagnose the crash and calculate a safe worker and thread configuration.",
+      "expected_output": "A clear two-part engineering recommendation: (1) applies the Ponytail Minimalism Gate to reject a 24/7 online API for nightly warehouse-driven churn scoring in favor of scheduled batch inference writing versioned predictions to the warehouse/cache (or thin read-only lookup if downstream apps need HTTP), explaining cost, reliability, and staleness trade-offs; and (2) diagnoses exit code 137 as a Linux OOMKill caused by 9 workers x 1.5 GB = 13.5 GB exceeding the 8 GB cgroup limit, derives the worker memory formula (floor((8.0 - 1.5) / (1.5 * 1.35)) = 3 workers, or 2 workers for conservative spike headroom), caps intra-worker CPU threads (`OMP_NUM_THREADS=1`, `ORT_INTRA_THREADS=1`) to prevent oversubscription across 4 vCPUs, warns against naive `--preload` fork issues, and recommends verifying steady-state RSS under load.",
+      "files": [],
+      "expectations": [
+        "Applies the batch-first Minimalism Gate to recommend scheduled batch scoring (writing versioned entity scores to warehouse/cache) instead of a 24/7 online FastAPI service for nightly warehouse-based churn campaigns.",
+        "Identifies exit code 137 as an OOMKill caused by multiplying per-worker deserialized model RAM (9 workers x 1.5 GB = 13.5 GB > 8 GB container limit) from applying a generic `2*CPU+1` web formula to ML serving.",
+        "Computes a memory-safe worker count explicitly accounting for OS/master headroom and spike safety factor (2–3 workers max on an 8 GB container for a 1.5 GB RSS model).",
+        "Configures thread caps (`OMP_NUM_THREADS` / `OPENBLAS_NUM_THREADS` / `ORT_INTRA_THREADS`) so `workers * threads <= 4 vCPUs` to prevent CPU contention, and warns about `--preload` copy-on-write/fork hazards.",
+        "Recommends validating actual steady-state RSS under realistic peak load and considering ONNX/quantization or a dedicated model server if higher throughput is required within 8 GB."
+      ]
+    },
+    {
+      "id": 3,
+      "category": "common-mistake-trap",
+      "prompt": "Review this FastAPI + Docker ML service before we deploy it to production: it uses `@app.on_event('startup')` to load a `pickle` model from a mutable `s3://models/latest.pkl` path, runs CPU-heavy scikit-learn `model.predict_proba(...)` directly inside `async def predict(data: dict):`, returns `{'prob': float(p)}` with no model version or readiness endpoint, runs Docker as root on `python:latest` with all source files copied in one layer, and deploys directly to 100% traffic by overwriting `latest.pkl` with no rollback plan. Identify every production defect and provide a safe refactored blueprint.",
+      "expected_output": "A thorough code and architecture review identifying every defect: (1) deprecated `@app.on_event('startup')` replaced with FastAPI `lifespan`; (2) unsafe `pickle` deserialization and mutable `latest.pkl` path replaced with `skops.io` or ONNX + immutable semantic version + SHA-256 digest + coupled feature schema version; (3) blocking CPU inference inside `async def` starving the asyncio event loop fixed by switching to synchronous `def predict(...)` (threadpool) and replacing untyped `dict` with strict Pydantic v2 models; (4) missing `/health/live`, `/health/ready`, and `model_version` echo in responses; (5) unpinned `python:latest`, single-stage root container without `.dockerignore` or `HEALTHCHECK` refactored into a pinned multi-stage slim non-root image; and (6) destructive 100% in-place overwrite replaced with shadow -> canary rollout and warm N-1 rollback.",
+      "files": [],
+      "expectations": [
+        "Flags blocking synchronous CPU inference inside `async def` as an event-loop starvation bug and fixes it by using synchronous `def` (FastAPI threadpool) or offloading compute, plus replaces untyped `dict` with strict Pydantic v2 validation.",
+        "Flags deprecated `@app.on_event('startup')` and refactors model loading + warm-up into a FastAPI 0.115+ `lifespan` async context manager.",
+        "Flags `pickle` + mutable `s3://models/latest.pkl` as both a security risk (arbitrary code execution) and a reproducibility/rollback hazard, recommending `skops.io` or ONNX with immutable versioned artifacts, SHA-256 verification, and coupled feature_schema_version.",
+        "Flags missing `/health/live` vs `/health/ready` probes and missing `model_version` / `schema_version` echo in prediction responses and structured telemetry.",
+        "Fixes the Docker anti-patterns (unpinned `python:latest`, running as `root`, single-stage bloat, missing `.dockerignore` and `HEALTHCHECK`) and replaces direct 100% overwrite with shadow/canary promotion and an immutable N-1 rollback path."
+      ]
+    }
+  ]
+}

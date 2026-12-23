@@ -1,0 +1,44 @@
+{
+  "skill_name": "statistical-analysis",
+  "evals": [
+    {
+      "id": 1,
+      "category": "normal",
+      "prompt": "We ran a clean randomized checkout A/B test with 1,500 unique users in Control (mean order value $48.20, SD $24.10; 180 conversions) and 1,500 unique users in Treatment (mean order value $51.10, SD $29.40; 219 conversions). Our minimum practically worthwhile conversion lift is +1.0 percentage point and +$2.00 on order value. Analyze both metrics properly in Python using SciPy/statsmodels and tell me whether the results support shipping.",
+      "expected_output": "A complete statistical readout using Welch's t-test (equal_var=False) with Welch 95% CI and Hedges' g for order value, a two-proportion z-test with Wilson/Newcombe-Wilson 95% CIs plus risk difference/relative risk/odds ratio for conversion, Holm-Bonferroni multiplicity adjustment across the two primary tests, and a practical significance decision comparing both 95% CIs against the +1.0 pp and +$2.00 MDEs (noting whether lower CI bounds clear the MDEs or leave uncertainty).",
+      "files": [],
+      "expectations": [
+        "Uses Welch's t-test (equal_var=False) rather than Student's equal-variance t-test given different group SDs ($24.10 vs $29.40), and computes both the raw difference CI and a standardized effect size (Hedges' g or Glass's delta).",
+        "Computes Wilson score / Newcombe-Wilson confidence intervals for proportions and difference in proportions (avoiding naive Wald CIs) alongside risk difference and relative risk.",
+        "Applies Holm-Bonferroni correction across the primary metric family (m = 2) and reports both raw and adjusted p-values.",
+        "Evaluates practical significance by comparing the 95% confidence intervals against the stated MDE thresholds (+1.0 pp and +$2.00) rather than deciding solely on p < 0.05."
+      ]
+    },
+    {
+      "id": 2,
+      "category": "edge-case",
+      "prompt": "I have an event-level CSV with 84,000 purchase and browsing rows from 3,200 users (each user has between 1 and 190 rows) across Control and Treatment. Revenue per row is 85% zeros with a few $15,000 enterprise orders (skewness > 18). My PM also wants t-tests run across 15 product categories to find 'which categories won.' How should I run this analysis without fooling ourselves?",
+      "expected_output": "An analysis plan and SciPy/statsmodels implementation that immediately flags pseudoreplication and aggregates to the user_id randomization unit (or uses cluster-robust SEs / cluster bootstrap), replaces reliance on row-level Student t-tests with robust descriptives (median/IQR/MAD, trimmed mean, p99) plus user-level BCa bootstrap CI for mean revenue and Mann-Whitney U + Cliff's delta (explicitly interpreted as stochastic dominance, not median shift), and applies Benjamini-Hochberg (FDR) or Holm-Bonferroni across the 15 category tests while labeling post-hoc slices as exploratory.",
+      "files": [],
+      "expectations": [
+        "Identifies pseudoreplication (repeated rows per user violating i.i.d. assumptions and inflating Type I error via the design effect) and aggregates to user_id or applies cluster-robust SEs / cluster bootstrap.",
+        "Addresses extreme skewness and zero inflation by reporting robust descriptives alongside means and using BCa bootstrap CIs (scipy.stats.bootstrap) or permutation tests rather than trusting an unverified parametric t-test.",
+        "If recommending Mann-Whitney U, interprets it strictly as stochastic dominance (paired with Cliff's delta or Vargha-Delaney A) and explicitly warns against calling it a median comparison when 85% of values are zero.",
+        "Corrects for multiple testing across the 15 category slices using Benjamini-Hochberg (FDR) or Holm-Bonferroni (FWER), notes the ~53.7% unadjusted FWER at alpha=0.05, and marks unplanned subgroup slices as exploratory."
+      ]
+    },
+    {
+      "id": 3,
+      "category": "common-mistake-trap",
+      "prompt": "Great news! In our 500,000-user homepage test (250,000 per arm), click-through rate rose from 4.000% to 4.072% with p = 0.0001. Our stakeholder wants to announce that there is a 99.99% probability the redesign beats the old homepage and immediately invest $250,000/year in maintaining the new ML ranking backend. Write the executive statistical summary.",
+      "expected_output": "A clear, tactful correction that debunks two classic p-value fallacies (p = 0.0001 is neither a 0.01% probability that H0 is true nor proof of practical value), explains why n = 500,000 makes even a +0.072 percentage point (+1.8% relative) lift statistically significant via 1/sqrt(n) SE shrinkage, provides the exact 95% Newcombe-Wilson CI and standardized effect size, translates the lift into incremental clicks/business value against the $250,000/year cost, and recommends against shipping on p-value alone unless the incremental economics clear the cost threshold.",
+      "files": [],
+      "expectations": [
+        "Explicitly rejects the stakeholder's misinterpretation of p = 0.0001 as a '99.99% probability the redesign is better' (clarifying that p = P(data as extreme | H0), not P(H0 | data)).",
+        "Separates statistical significance from practical importance, explaining that with n = 500,000, SE shrinks as 1/sqrt(n) so operationally trivial effects yield tiny p-values.",
+        "Reports the raw absolute lift (+0.072 percentage points), relative lift (+1.8%), Newcombe-Wilson 95% confidence interval, and standardized effect size (e.g., Cohen's h or odds ratio ~1.019).",
+        "Anchors the recommendation to business economics ($250,000/year maintenance cost vs. expected incremental revenue from +0.072 pp CTR) rather than declaring victory from p = 0.0001."
+      ]
+    }
+  ]
+}

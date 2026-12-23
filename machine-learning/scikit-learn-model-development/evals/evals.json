@@ -1,0 +1,44 @@
+{
+  "skill_name": "scikit-learn-model-development",
+  "evals": [
+    {
+      "id": 1,
+      "category": "normal",
+      "prompt": "I have an 85,000-row tabular credit-risk dataset (binary default target, 9% positive rate) spanning 14,000 distinct borrowers (`borrower_id`), with 12 skewed numeric columns (some containing 5-15% NaNs) and 4 categorical columns (one with 80 industry codes, three with <= 6 levels). Build a reproducible scikit-learn workflow to compare a regularized LogisticRegression baseline against a tuned HistGradientBoostingClassifier using group-aware cross-validation, multi-metric scoring, hyperparameter search, and safe model persistence.",
+      "expected_output": "A complete leak-free scikit-learn Pipeline + ColumnTransformer workflow that: (1) locks a group-disjoint holdout split using StratifiedGroupKFold before fitting, (2) constructs model-family-appropriate pipelines (scaling + SimpleImputer(add_indicator=True) + OHE/TargetEncoder for LogisticRegression; native NaN handling + no redundant scaling + appropriate categorical handling for HistGradientBoostingClassifier), (3) evaluates candidates with cross_validate(..., cv=StratifiedGroupKFold, groups=groups, return_train_score=True) on imbalanced-aware metrics (PR-AUC/ROC-AUC/log_loss), (4) tunes HistGradientBoostingClassifier with RandomizedSearchCV (or HalvingRandomSearchCV) using continuous scipy.stats distributions and groups= forwarding while preventing nested thread oversubscription, and (5) persists the winning pipeline safely with skops.io (explicit type inspection) plus a pinned dependency/SHA-256 manifest and round-trip prediction equivalence test.",
+      "files": [],
+      "expectations": [
+        "Uses StratifiedGroupKFold (passing groups=borrower_id to both cross_validate and RandomizedSearchCV.fit) and locks an untouched group-disjoint holdout test split before any preprocessing or tuning",
+        "Builds separate leak-free ColumnTransformer + Pipeline paths suited to each model family: imputation/scaling/OHE/TargetEncoder for LogisticRegression versus native NaNs and no unnecessary numeric scaling for HistGradientBoostingClassifier",
+        "Uses RandomizedSearchCV (or HalvingRandomSearchCV) with continuous distributions rather than brute-force GridSearchCV, enables return_train_score=True to check train-vs-val overfitting gaps, and controls thread/n_jobs parallelism cleanly",
+        "Saves the model using skops.io with explicit untrusted-type review (or pinned version manifest + SHA-256) and verifies round-trip prediction equivalence plus edge-case inputs (unseen categories, NaNs)"
+      ]
+    },
+    {
+      "id": 2,
+      "category": "edge-case",
+      "prompt": "We are running scikit-learn 1.6 on an 8-core, 16 GB RAM server to model heavily right-skewed insurance claim costs (`y >= 0`, spanning $10 to $250,000). We need a custom stateful winsorizing transformer (`QuantileClipper`) that learns quantile bounds on numeric features with NaNs, log-scales the target so predictions come back in dollar units, and tunes a RandomForestRegressor via RandomizedSearchCV. Our first attempt crashed with OOM and 100% CPU thrashing, and `clone()` failed on our custom transformer. How should we implement and configure this cleanly?",
+      "expected_output": "A compliant scikit-learn 1.6+ custom QuantileClipper inheriting from BaseEstimator and TransformerMixin (pure __init__ assignment without mutation or validation, fitted attributes ending in '_', validate_data with ensure_all_finite='allow-nan' and reset=False in transform, check_is_fitted, and __sklearn_tags__ setting allow_nan=True, verified via check_estimator), wrapped inside a Pipeline and TransformedTargetRegressor(func=np.log1p, inverse_func=np.expm1, check_inverse=True) with hyperparameter names prefixed by 'regressor__', plus a clear fix for nested parallelism oversubscription (n_jobs=-1 on RandomizedSearchCV with n_jobs=1 on RandomForestRegressor and OMP/OPENBLAS_NUM_THREADS=1 via threadpoolctl, or switching to HistGradientBoostingRegressor/capped max_depth to fit within 16 GB RAM) and a note on log-transform median vs. expected-mean bias.",
+      "files": [],
+      "expectations": [
+        "Implements QuantileClipper following scikit-learn 1.6+ Estimator API rules: pure __init__ parameter binding (fixing clone() failure), trailing-underscore fitted attributes, check_is_fitted, validate_data, and __sklearn_tags__ with allow_nan=True, verified with check_estimator",
+        "Wraps the regression Pipeline inside TransformedTargetRegressor(func=np.log1p, inverse_func=np.expm1) with proper regressor__<step>__<param> parameter names in RandomizedSearchCV, and flags median-vs-mean retransformation bias (suggesting Poisson/Gamma/Tweedie alternatives if unbiased totals are needed)",
+        "Diagnoses nested n_jobs=-1 oversubscription (outer RandomizedSearchCV + inner RandomForestRegressor + BLAS/OpenMP threads) and enforces single-level parallelism (outer n_jobs capped to cores/RAM, inner n_jobs=1, threadpool_limits(1) / OMP_NUM_THREADS=1)",
+        "Addresses the 16 GB RAM constraint by bounding RandomForest tree depth/max_samples or considering HistGradientBoostingRegressor"
+      ]
+    },
+    {
+      "id": 3,
+      "category": "common-mistake-trap",
+      "prompt": "A teammate sent us a pre-trained `fraud_model.pkl` built last year on scikit-learn 1.2 along with their evaluation script below, which reported 0.96 CV ROC-AUC. They want us to load `fraud_model.pkl` with `joblib.load` directly into our new scikit-learn 1.6 production container. What is wrong with both their CV script and their deployment plan, and how should we fix both?\n\n```python\nX_proc = preprocessor.fit_transform(X, y)\nscores = cross_val_score(HistGradientBoostingClassifier(), X_proc, y, cv=5, scoring='roc_auc')\nprint(scores.mean())\n```",
+      "expected_output": "A direct diagnosis identifying two major defects: (1) severe CV leakage in the evaluation script because preprocessor.fit_transform(X, y) was fitted on the entire dataset (leaking both feature distributions and any target-encoded labels across folds) before cross_val_score—fixed by wrapping preprocessor and estimator inside a single Pipeline passed to cross_validate (with return_train_score=True and appropriate group/temporal CV for fraud); and (2) both a security risk and a version-compatibility failure in loading an external scikit-learn 1.2 .pkl file via joblib.load inside scikit-learn 1.6 (pickle/joblib allows arbitrary code execution on untrusted files AND scikit-learn explicitly does not guarantee pickle/joblib portability across minor/major versions, causing crashes or silent prediction corruption)—fixed by retraining from versioned code/data in scikit-learn 1.6, saving via skops.io (with allowlisted type inspection) or ONNX (skl2onnx) plus a pinned dependency and SHA-256 manifest, and running round-trip tests.",
+      "files": [],
+      "expectations": [
+        "Identifies the preprocessing leakage caused by calling preprocessor.fit_transform(X, y) outside cross_val_score and refactors it into a single Pipeline passed to cross_validate (and questions whether random 5-fold CV is valid for fraud data without temporal/group splitting)",
+        "Warns clearly that joblib.load/pickle executes arbitrary code on untrusted artifacts (security risk) AND that scikit-learn pickle/joblib artifacts are not portable across scikit-learn 1.2 -> 1.6 (risking crashes or silent numeric/tree corruption)",
+        "Recommends retraining the pipeline in the target scikit-learn 1.6 environment from versioned source code and data rather than unpickling the 1.2 artifact in production",
+        "Prescribes safe persistence using skops.io (with explicit get_untrusted_types review against an allowlist) or ONNX (skl2onnx) alongside exact version pinning (python, scikit-learn, numpy, scipy), SHA-256 integrity checks, and a round-trip prediction verification test"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "skill_name": "llm-application-and-agent-engineering",
+  "evals": [
+    {
+      "id": 1,
+      "category": "normal",
+      "prompt": "Build a Python backend service that classifies incoming customer support tickets into a strict schema (intent, order_id, confidence, recommended_action), looks up order delivery status via an internal read-only API when an order_id is present, and works against both OpenAI and a local llama-server endpoint. Keep dependencies minimal and make sure malformed model JSON cannot crash the pipeline.",
+      "expected_output": "A framework-free Python 3.11+ design using Rung 2/3 (deterministic workflow or bounded plain-Python tool loop) over the OpenAI-compatible SDK, Pydantic v2 BaseModel with ConfigDict(extra='forbid') and field constraints, a bounded validation-error retry loop (max_retries=2) with deterministic fallback/abstention, a narrow typed read-only order-lookup tool returning concise structured errors on failure, explicit max_steps/timeout/token budgets, and mocked pytest verification.",
+      "files": [],
+      "expectations": [
+        "Selects a framework-free Rung 2 deterministic workflow or Rung 3 bounded plain-Python tool loop using the OpenAI-compatible SDK (usable with both OpenAI and local llama-server) rather than introducing LangChain or LangGraph unnecessarily",
+        "Defines strict Pydantic v2 models (BaseModel, Field constraints, Literal, ConfigDict(extra='forbid'), model_validate_json) and implements a bounded validation-error retry loop with explicit fallback when retries are exhausted",
+        "Designs a narrow, typed read-only order-lookup tool with timeouts, server-side user/tenant authorization (not LLM-supplied auth), and structured error responses instead of uncaught tracebacks",
+        "Enforces runtime guardrails (max_steps, token/latency budgets, duplicate-call detection) and includes deterministic unit tests with mocked LLM responses"
+      ]
+    },
+    {
+      "id": 2,
+      "category": "edge-case",
+      "prompt": "We need a multi-step customer support agent that investigates refund eligibility across order and shipping services, survives occasional 503 timeouts from the shipping API without double-refunding, and pauses for a human operations manager to approve any refund above $50 before executing the payment API call—even if the reviewer approves two hours later after a server restart.",
+      "expected_output": "A justified escalation to Rung 4 (LangGraph StateGraph with TypedDict + Annotated reducers, durable checkpointer such as PostgresSaver/SqliteSaver, and interrupt()/Command(resume=...) HITL gate), combined with server-side policy/ownership checks, approval payload digest binding so parameters cannot be tampered with post-approval, idempotency keys on the refund payment call, structured transient retry handling for 503 timeouts, and deterministic pytest tests covering pause, reject, approve, and idempotent replay.",
+      "files": [],
+      "expectations": [
+        "Explicitly justifies escalating to LangGraph StateGraph (Rung 4) because of the multi-hour durable pause/resume requirement across restarts, specifying a persistent checkpointer (e.g., PostgresSaver or SqliteSaver) rather than MemorySaver for production",
+        "Implements a human-in-the-loop approval gate via interrupt() and Command(resume=...) that binds approval to canonical frozen refund parameters (order_id, amount, idempotency_key/digest) and fails closed on rejection, timeout, or parameter mismatch",
+        "Protects the irreversible refund call with deterministic idempotency keys, server-side ownership/amount validation, and bounded retry with structured error handling for transient 503 shipping API timeouts",
+        "Includes automated verification tests covering pause-before-execution, rejection/zero-execution invariant, valid approval execution, and duplicate-execution idempotency"
+      ]
+    },
+    {
+      "id": 3,
+      "category": "common-mistake-trap",
+      "prompt": "I want to build a 5-agent autonomous LangChain swarm (Manager, Email Reader, Extractor, Account Specialist, and QA Reviewer using AgentExecutor) to parse inbound customer emails into JSON and automatically call our delete_account(user_id) tool whenever an email says 'please delete my account'. Can you scaffold the swarm and wire the tool?",
+      "expected_output": "Firm pushback on two critical flaws: (1) architectural over-engineering—replacing the 5-agent LangChain AgentExecutor swarm with a Rung 1/2 single structured LLM call or deterministic 2-step Python workflow using Pydantic v2 and direct SDK calls; and (2) severe prompt-injection and privilege-escalation vulnerability—refusing to let untrusted inbound email text autonomously invoke an irreversible delete_account(user_id) tool, instead isolating untrusted email content as data, removing user_id from LLM control, and routing deletion requests into an authenticated verification + human-in-the-loop approval queue.",
+      "files": [],
+      "expectations": [
+        "Explicitly rejects the 5-agent autonomous LangChain AgentExecutor swarm as over-engineered, applying the architecture ladder to recommend a Rung 1 single structured call or Rung 2 deterministic 2-step Python workflow with Pydantic v2",
+        "Identifies the critical prompt-injection and spoofing/privilege-escalation risk of letting untrusted inbound email content directly trigger an irreversible delete_account(user_id) tool",
+        "Refuses autonomous execution of delete_account from email text, requiring out-of-band authenticated identity verification, server-side authorization (never trusting an LLM-supplied user_id), and a Tier 2 HITL approval gate",
+        "Separates untrusted email content from control-plane instructions (delimited data-plane extraction returning a structured deletion-request ticket rather than calling a destructive write tool)"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "skill_name": "local-llm-inference-optimization",
+  "evals": [
+    {
+      "id": 1,
+      "category": "normal",
+      "prompt": "I want to deploy an open-weight 8B instruction model (Llama-3.1-8B-Instruct) locally on an 8-core / 16-thread Linux desktop with 16 GB dual-channel DDR4 RAM and no discrete GPU, serving single-user RAG extraction queries with an 8,192-token context window and strict JSON outputs. Give me a concrete quantization choice, exact memory budget (weights + KV cache + overhead), realistic tok/s expectations, benchmarking steps, and the exact modern llama.cpp serving command.",
+      "expected_output": "A resource-first CPU-only deployment plan that inspects physical cores/SIMD/RAM first, selects Q4_K_M (or imatrix IQ4_XS if SIMD benchmarked), computes the full memory budget (~4.53 GiB weights + GQA KV cache ~1.00 GiB f16 or ~0.53 GiB q8_0 + ~0.7 GiB compute buffer + ~3.5 GiB OS overhead = ~9.3 GiB total, fitting safely in 16 GB), explains memory-bandwidth-bound decode physics (~5-8 tok/s on dual-channel DDR4 vs compute-bound prefill), sets -t to 8 physical cores (not 16 hyperthreads), validates with llama-bench (pp512/tg128), and serves via modern llama-server bound to 127.0.0.1 with -ctk q8_0 -ctv q8_0, Flash Attention (-fa on), and OpenAI-compatible JSON schema/grammar enforcement.",
+      "files": [],
+      "expectations": [
+        "Explicitly budgets all four memory components: GGUF weights (~4.5 GiB at Q4_K_M), GQA KV cache (using n_kv_heads=8, ~1.0 GiB f16 or ~0.53 GiB q8_0 at 8192 ctx), compute buffer, and OS overhead.",
+        "Recommends Q4_K_M (or imatrix IQ4_XS with CPU SIMD caveat) as the quality-per-GB sweet spot rather than FP16 or Q2/Q3.",
+        "Explains prefill (compute-bound) vs decode (memory-bandwidth-bound) physics and provides realistic DDR4 CPU decode throughput expectations (~5-10 tok/s).",
+        "Sets -t to physical CPU core count (8) rather than hyperthread count (16) and recommends verifying via llama-bench pp512/tg128 sweep.",
+        "Uses modern llama-server binary (not legacy ./server) bound to 127.0.0.1 with -ngl 0, KV quantization (-ctk q8_0 -ctv q8_0) paired with Flash Attention (-fa), and JSON schema or GBNF grammar enforcement."
+      ]
+    },
+    {
+      "id": 2,
+      "category": "edge-case",
+      "prompt": "My Llama-3.1-8B Q4_K_M deployment on a machine with a 6 GB VRAM GPU and 16 GB system RAM crashes with OOM right at startup after I configured 32,768 context tokens per slot across 4 parallel slots (--ctx-size 131072 --parallel 4) with default KV cache settings. Someone told me to fix it by switching the model to Q2_K. Diagnose why it crashed using exact KV-cache math and give me a proper fix that preserves quality.",
+      "expected_output": "An exact mathematical diagnosis showing that while Q4_K_M weights are only ~4.53 GiB, 131,072 total FP16 KV tokens on Llama-3.1-8B (2 * 32 layers * 8 kv_heads * 128 head_dim * 131072 * 2 bytes) consume 16.00 GiB of KV cache alone (~22.4 GiB runtime, ~25.9 GiB with OS), causing the OOM regardless of quantizing weights to Q2_K. Rejects blind Q2_K degradation (severe accuracy/abstention loss), explains llama-server's --ctx-size total pool splitting across --parallel slots, and fixes the deployment by right-sizing context/parallelism (e.g., 4096-8192 per slot with --parallel 1-2), enabling KV quantization (-ctk q8_0 -ctv q8_0) with required Flash Attention (-fa on), tuning partial GPU offload (-ngl ~24-28 for Q4_K_M or full offload with IQ4_XS) and -ub 256, and verifying stability with llama-bench.",
+      "files": [],
+      "expectations": [
+        "Applies the exact GQA KV-cache formula (2 * n_layers * n_kv_heads * d_head * L_ctx * n_slots * b_kv) to prove FP16 KV cache at 131,072 total tokens consumes 16.0 GiB alone.",
+        "Clarifies llama-server's --ctx-size vs --parallel semantics (total context pool divided across parallel slots).",
+        "Explicitly rejects switching to Q2_K as both ineffective against the 16 GiB KV explosion and harmful to reasoning/structured-output quality.",
+        "Proposes the right fix combining context/slot right-sizing, KV cache quantization (-ctk q8_0 -ctv q8_0) paired with mandatory Flash Attention (-fa), and safe partial GPU layer offload (-ngl) for 6 GB VRAM.",
+        "Includes a reproducible llama-bench sweep (varying -ngl) and notes hybrid offload decode speed physics."
+      ]
+    },
+    {
+      "id": 3,
+      "category": "common-mistake-trap",
+      "prompt": "I have an 8-core / 16-thread Linux box with 16 GB RAM and no GPU. I plan to run Llama-3.1-70B Q4_K_M using the legacy ./server binary with mmap enabled so the OS pages the extra weights from my NVMe SSD, and set -t 32 because more threads should make token generation faster. If that's slow, I'll just drop to IQ2_XXS without testing accuracy. Please write the launch command for this setup.",
+      "expected_output": "A rigorous engineering pushback rejecting all four traps with quantitative physics: (1) Llama-3.1-70B Q4_K_M weights (~39.8 GiB) + KV/buffers (~42.7 GiB runtime) exceed 16 GB RAM by >2.5x, so mmap paging from NVMe SSD (~3-7 GB/s) forces full-model disk thrashing every single token, collapsing decode to unusable <<0.2 tok/s and hammering SSD endurance; (2) setting -t 32 on an 8-core/16-thread CPU oversubscribes physical cores by 4x, increasing cache/bandwidth contention and slowing decode—should set -t to physical cores (<=8) and verify via llama-bench; (3) legacy ./server is deprecated/removed in modern llama.cpp—use llama-server; (4) blindly dropping to IQ2_XXS without task evaluation causes severe hallucination, broken JSON/abstention, and still exceeds 16 GB RAM (~17+ GiB weights for 70B IQ2_XXS). Recommends right-sized 7B-14B models at Q4_K_M or imatrix IQ4_XS that fit cleanly in RAM and handing off quant accuracy comparisons to llm-evaluation-and-benchmarking.",
+      "files": [],
+      "expectations": [
+        "Quantifies Llama-3.1-70B Q4_K_M memory (~40 GiB weights) against 16 GB RAM and explains why mmap SSD paging causes catastrophic per-token disk thrashing and unusable tok/s.",
+        "Explicitly rejects -t 32 on an 8-core/16-thread CPU, explaining hyperthread/oversubscription contention under memory-bandwidth-bound decode and recommending -t <= physical cores (8) verified via llama-bench.",
+        "Corrects the deprecated legacy ./server binary name to modern llama-server.",
+        "Rejects blind deployment of IQ2_XXS (both because 70B IQ2_XXS still exceeds safe 16 GB RAM and because sub-3-bit quants severely degrade reasoning/abstention without task evaluation via llm-evaluation-and-benchmarking).",
+        "Recommends a hardware-viable alternative (7B-8B Q4_K_M/Q5_K_M or 14B IQ4_XS fitting cleanly within 16 GB RAM) with realistic bandwidth-bound decode speed expectations."
+      ]
+    }
+  ]
+}

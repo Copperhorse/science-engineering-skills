@@ -1,0 +1,44 @@
+{
+  "skill_name": "python-data-science-engineering",
+  "evals": [
+    {
+      "id": 1,
+      "category": "normal",
+      "prompt": "I have a 400-line Jupyter notebook that reads a local CSV from '/home/dev/data/sales.csv', runs a df.iterrows() loop to assign customer pricing tiers and net revenue, prints sample customer emails to check progress, and writes results to another hardcoded path. Refactor this into a clean, production-ready Python package that my team can install, configure via environment variables, and run reproducibly.",
+      "expected_output": "A src/-layout Python package with pyproject.toml, typed Python 3.11+ modules separating config (Pydantic v2 BaseSettings + frozen dataclasses), I/O, pure vectorized transforms (replacing df.iterrows() with NumPy/pandas CoW or Polars expressions), structured logging without print() or PII, atomic outputs, and static/parity verification commands.",
+      "files": [],
+      "expectations": [
+        "Proposes a src/-layout package structure with pyproject.toml (PEP 621), separated notebooks/ directory, and pinned dependency workflow (uv or venv + lockfile)",
+        "Eliminates df.iterrows() using vectorized NumPy (np.where/np.select), pandas 2.2+ (Copy-on-Write + .loc), or Polars expressions with Python 3.11+ type hints",
+        "Replaces hardcoded paths and secrets with typed environment-driven configuration using Pydantic v2 (BaseSettings / SettingsConfigDict) and/or frozen dataclasses",
+        "Replaces print() debugging with structured logging via the logging module, explicitly removing customer email PII from logs, and includes mypy/ruff/parity verification steps"
+      ]
+    },
+    {
+      "id": 2,
+      "category": "edge-case",
+      "prompt": "I need to filter, compute net amounts, and group-aggregate a 12 GB zstd-compressed Parquet dataset on a Linux workstation with only 8 GB of RAM and 4 CPU cores. My current pandas script gets OOM-killed (exit code 137) right after pd.read_parquet(). How should I engineer this in Python so it runs reliably within 8 GB RAM?",
+      "expected_output": "A hardware-aware diagnosis explaining Parquet-to-RAM expansion (3x-8x) and pandas eager memory overhead, followed by a Polars 1.x lazy streaming pipeline using pl.scan_parquet(), early projection/predicate pushdown, lf.explain() verification, and lf.sink_parquet() (or PyArrow iter_batches fallback) plus atomic write handling.",
+      "files": [],
+      "expectations": [
+        "Inspects or accounts for the 8 GB RAM constraint and explains why eagerly loading a 12 GB compressed Parquet file into pandas causes OOM (decompression + 3x-5x eager overhead)",
+        "Uses Polars 1.x lazy API (pl.scan_parquet) with early .select() projection pushdown and .filter() predicate pushdown rather than pl.read_parquet or pd.read_parquet",
+        "Avoids materializing large intermediate or final datasets in RAM by streaming to disk via .sink_parquet() (or .collect(engine='streaming') for small aggregated outputs, noting Polars version check)",
+        "Includes query plan inspection (.explain()) to confirm pushdown and offers a safe fallback or chunked PyArrow batch strategy if an operation is non-streamable"
+      ]
+    },
+    {
+      "id": 3,
+      "category": "common-mistake-trap",
+      "prompt": "Our Python ETL job is too slow because it computes complex risk scores row-by-row with df.iterrows() and heavy NumPy math, validates each row using Pydantic v1 @validator and .dict(), and logs every processed record with print(). Can you wrap the row loop in asyncio.gather() so it runs concurrently across all 16 CPU cores?",
+      "expected_output": "A clear pushback explaining why asyncio cannot parallelize CPU-bound work across cores due to the single-threaded event loop and CPython GIL, followed by the right architecture: vectorize first (NumPy/Polars/pandas), validate at boundaries with Pydantic v2 (@field_validator, model_validate, ConfigDict) instead of per-row Pydantic v1, use ProcessPoolExecutor (with __main__ guard and thread-oversubscription controls) only for remaining unvectorizable CPU work, and replace print() with structured non-PII logging.",
+      "files": [],
+      "expectations": [
+        "Explicitly rejects using asyncio.gather() for CPU-bound NumPy/row-loop work, explaining single-threaded event-loop blocking and CPython GIL semantics",
+        "Recommends vectorizing the df.iterrows() computation first (NumPy/Polars/pandas), and using ProcessPoolExecutor (not asyncio) only if unvectorizable CPU-bound Python work remains, noting __main__ guard and BLAS/thread oversubscription controls",
+        "Flags Pydantic v1 @validator and .dict() as deprecated and migrates boundary validation to Pydantic v2 (@field_validator, model_validate, model_dump, ConfigDict) while avoiding per-row Pydantic instantiation inside hot loops",
+        "Replaces print() record logging with structured logging (logging module) and warns against logging sensitive/PII record payloads"
+      ]
+    }
+  ]
+}

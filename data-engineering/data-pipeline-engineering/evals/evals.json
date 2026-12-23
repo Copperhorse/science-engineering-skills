@@ -1,0 +1,44 @@
+{
+  "skill_name": "data-pipeline-engineering",
+  "evals": [
+    {
+      "id": 1,
+      "category": "normal",
+      "prompt": "Design and implement an incremental daily Python pipeline that ingests invoice records from a rate-limited REST API (supports keyset cursor pagination and returns HTTP 429 with Retry-After) into PostgreSQL. Invoices can receive late-arriving status updates up to 18 hours after creation, and re-running the job for the same day must never create duplicate rows or lose records.",
+      "expected_output": "A parameterized incremental pipeline design and executable Python/SQL implementation using cursor pagination, explicit timeouts, 429 Retry-After handling with exponential backoff and full jitter, a >=18-24h lookback window on the high-watermark, staging deduplication, atomic PostgreSQL MERGE or ON CONFLICT upsert with a monotonic updated_at guard, quarantine handling for malformed rows, and a 2x-run idempotency verification test.",
+      "files": [],
+      "expectations": [
+        "Uses cursor/keyset pagination with explicit request timeouts, Retry-After support, and exponential backoff with full jitter rather than naive offset pagination or fixed sleeps.",
+        "Applies a lookback window (>=18h, e.g. 24h) on the high-watermark to capture late-arriving invoice updates without skipping boundary records.",
+        "Implements idempotent loading via staging deduplication and atomic MERGE or INSERT ... ON CONFLICT DO UPDATE guarded against stale overwrites, committing the watermark update in the same transaction.",
+        "Includes quarantine/dead-letter handling for malformed records and specifies a concrete 2x-run idempotency and reconciliation check."
+      ]
+    },
+    {
+      "id": 2,
+      "category": "edge-case",
+      "prompt": "We have a live daily incremental pipeline pulling payments from a busy production PostgreSQL OLTP database into Parquet files on S3 and a warehouse table. Now we need to backfill 2 years of historical payment data (about 180M rows) without degrading production OLTP checkout traffic, creating a Parquet small-file explosion, or breaking/rewinding our live incremental watermark.",
+      "expected_output": "A safe, step-by-step historical backfill plan that routes queries to an OLTP read replica with narrow half-open date slices, bounded concurrency, inter-batch throttling, and a replication-lag circuit breaker; isolates backfill state from the live pipeline watermark table; writes coalesced 128-512 MB Zstd Parquet files partitioned by coarse event_date (or event_month); and preserves monotonic upsert/partition-overwrite guards plus per-period reconciliation.",
+      "files": [],
+      "expectations": [
+        "Explicitly isolates backfill state from the live incremental watermark (separate backfill progress tracking and/or GREATEST guard) so historical timestamps never rewind the live cursor.",
+        "Protects the production OLTP database using a read replica, indexed half-open date chunks, bounded worker concurrency, throttling, and a replica-lag circuit breaker.",
+        "Prevents Parquet small-file explosion by sizing compressed Zstd files around 128-512 MB and partitioning by low-cardinality event_date/event_month rather than high-cardinality keys.",
+        "Defines an atomic load/partition-overwrite strategy with monotonic update protection and source-vs-sink reconciliation per time slice."
+      ]
+    },
+    {
+      "id": 3,
+      "category": "common-mistake-trap",
+      "prompt": "Our finance team needs a once-a-day 8 AM revenue dashboard from our billing API and Postgres orders table (50k new/updated rows per day, occasional hard deletes on cancelled test orders). A teammate proposed deploying a Kafka + Flink streaming pipeline, polling the billing API with OFFSET/LIMIT pagination, and appending rows with plain SQL INSERT statements into the analytics table. Review this architecture and recommend the right approach.",
+      "expected_output": "A clear architectural critique applying the Ponytail rule to reject Kafka + Flink streaming for a once-a-day 50k-row BI report, diagnosing why OFFSET/LIMIT pagination drifts/duplicates on live APIs, explaining why plain SQL INSERT breaks idempotency on reruns, addressing hard-delete detection (soft-delete/CDC/key-diff/partition-overwrite), and proposing a minimal, idempotent daily batch ELT/EtLT pipeline.",
+      "files": [],
+      "expectations": [
+        "Rejects Kafka + Flink streaming for a once-a-day BI report under the Ponytail rule, recommending a simple scheduled daily batch pipeline instead.",
+        "Identifies and fixes the naive SQL INSERT idempotency flaw using staging deduplication plus atomic MERGE/upsert or atomic partition overwrite.",
+        "Explains why OFFSET/LIMIT pagination causes duplicates and skipped rows on mutating APIs and replaces it with cursor/keyset pagination.",
+        "Explicitly addresses how hard deletes on cancelled test orders will be handled (since watermark polling misses hard deletes) via soft deletes, log-based CDC, periodic key-diff reconciliation, or atomic partition/full-window replacement."
+      ]
+    }
+  ]
+}

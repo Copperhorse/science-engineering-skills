@@ -1,0 +1,47 @@
+{
+  "skill_name": "pipeline-orchestration-and-observability",
+  "evals": [
+    {
+      "id": 1,
+      "category": "normal",
+      "prompt": "We have 12 interdependent daily warehouse tables (raw S3 drops -> staged Parquet -> 6 dimensional/fact models -> 3 executive marts) that must be fresh by 08:00 UTC every day, support 30-day partition backfills without overwhelming our PostgreSQL warehouse, and alert on freshness SLA misses and row-count drops without waking engineers on transient network blips. Recommend an orchestrator architecture, design the task/asset graph with retry and concurrency settings, and provide a backfill and alerting plan.",
+      "expected_output": "A structured orchestration design that evaluates platform trade-offs (Airflow 2.10/3.0+ vs Dagster 1.x vs Prefect 3.x), selects a justified fit for partitioned multi-table warehouse refreshes, defines partition-scoped URI/table-based stages with concurrency caps/pools, separates transient retries (exponential backoff) from deterministic quality failures (fail fast), instruments freshness/volume/schema/execution-health telemetry with deduplicated severity-tiered alerting and runbook links, and provides bounded backfill CLI commands with idempotency pre-flight checks.",
+      "files": [],
+      "expectations": [
+        "Evaluates platform semantics accurately (Dagster asset/partition model vs Airflow interval-end DAG model vs Prefect dynamic flows) and justifies the recommendation for 12 interdependent partitioned tables.",
+        "Passes storage URIs or table partition references between tasks/assets rather than large in-memory DataFrames, and sets explicit warehouse concurrency caps (pools or concurrency keys) plus task timeouts.",
+        "Distinguishes transient infrastructure errors (exponential backoff retries) from deterministic schema/volume check failures (fail fast / blocking check, zero blind retries).",
+        "Covers all four observability pillars (freshness SLA lag, volume anomaly/zero-row guard, schema/quality gate, execution duration/retry health) with deduplicated, severity-tiered alerts that include a runbook link and avoid paging on retry attempt 1.",
+        "Provides concrete, concurrency-bounded backfill commands (`catchup=False`, `max_active_runs` / partition range, idempotency verification, and downstream cascade awareness)."
+      ]
+    },
+    {
+      "id": 2,
+      "category": "edge-case",
+      "prompt": "Our Airflow 2.10 CeleryExecutor cluster (16 total worker slots) stalls every morning at 06:05 UTC: 16 upstream FileSensor tasks sit in 'running' state while every other DAG—including the ETL job that generates the files—is stuck in 'queued'. On top of that, one transformation task that returns a 500 MB pandas DataFrame to the next TaskFlow task keeps getting OOMKilled (exit 137) and slowing down the Airflow UI. Diagnose both failure modes and give concrete fixed code and cluster/pool settings.",
+      "expected_output": "A root-cause diagnosis identifying (1) worker slot deadlock from blocking `mode='poke'` sensors consuming all 16 worker slots and (2) XCom serialization OOM and metadata DB bloat from returning a 500 MB DataFrame through XCom; followed by refactored Airflow TaskFlow code switching sensors to `mode='reschedule'` or `deferrable=True` with a dedicated sensor pool, persisting the DataFrame to Parquet in object/shared storage and passing only a tiny URI + row-count metadata dict via XCom, plus metadata DB cleanup and DAG parse hygiene recommendations.",
+      "files": [],
+      "expectations": [
+        "Identifies worker slot starvation/deadlock caused by 16 blocking `mode='poke'` sensors occupying all 16 worker slots and preventing the producer DAG from running.",
+        "Fixes sensor starvation by switching to `mode='reschedule'` (or `deferrable=True` using Triggerer) and isolating sensors in a bounded pool with explicit `timeout` and `poke_interval`.",
+        "Explains why returning a 500 MB pandas DataFrame via XCom causes worker OOMKills (serialization memory amplification) and degrades the Airflow metadata database and UI.",
+        "Refactors the TaskFlow tasks to write Parquet to durable object or shared storage and pass only a small URI and summary metadata dict (< 4 KB) via XCom.",
+        "Uses modern non-deprecated Airflow parameters (`schedule`, `data_interval_start`/`logical_date`, `catchup=False`, `execution_timeout`) and notes Airflow 3.0 `airflow.sdk` compatibility differences if upgrading."
+      ]
+    },
+    {
+      "id": 3,
+      "category": "common-mistake-trap",
+      "prompt": "A teammate wants to spin up a multi-node Kubernetes Apache Airflow cluster (Postgres, Redis, Celery workers, Triggerer, Webserver) to schedule a single 2-minute Python script that queries one billing API every morning and appends rows to a database table, then posts a webhook notification. Because the API occasionally flakes, they configured `retries=999` with a 10-second fixed delay so it never fails. Review this plan and propose a better solution.",
+      "expected_output": "A direct challenge applying the Minimalist Gate that rejects deploying a multi-node Airflow cluster for a single 2-minute daily script in favor of a hardened `systemd` timer (or `cron`) + `flock` lockfile + timeout + structured JSON logging + `OnFailure=` alert hook, while flagging the critical data-integrity bug of unbounded/fixed retries (`retries=999`) on a non-idempotent append write and external webhook side effect.",
+      "files": [],
+      "expectations": [
+        "Applies the Minimalist Gate and explicitly recommends against deploying a multi-node Airflow cluster for a single 2-minute daily script, proposing `systemd` timer (or `cron`) + `flock` lockfile + timeout + structured JSON logging + failure alerting instead.",
+        "Flags `retries=999` with a 10-second fixed delay as a dangerous anti-pattern (thundering herd, API rate-limit ban, masked permanent 4xx/schema errors, and runaway overlap).",
+        "Identifies the severe data-corruption and duplicate-notification risk of retrying non-idempotent DB appends and external webhook POSTs without idempotency keys, upsert/partition-replace semantics, or separating read/write/notify boundaries.",
+        "Replaces blind infinite retries with bounded exponential backoff + jitter exclusively for classified transient network/5xx errors on idempotent steps, failing fast on deterministic 4xx/schema errors.",
+        "Hands off detailed ingestion idempotency/deduplication design to `data-pipeline-engineering` while keeping orchestration, scheduling, structured logging, and SLA/alerting cleanly scoped."
+      ]
+    }
+  ]
+}

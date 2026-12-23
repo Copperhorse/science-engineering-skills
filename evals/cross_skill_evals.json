@@ -1,0 +1,217 @@
+{
+  "suite_name": "science-engineering-skills-integration-evals",
+  "version": "1.0.0",
+  "description": "End-to-end cross-skill integration evaluations testing multi-skill routing, handoffs, methodological rigor, and resource awareness across realistic engineering projects.",
+  "evals": [
+    {
+      "id": 1,
+      "title": "Imbalanced Fraud Classification System",
+      "skills_involved": [
+        "data-profiling-and-eda",
+        "ml-problem-framing-and-baselines",
+        "feature-engineering",
+        "model-validation-and-data-leakage-audit",
+        "scikit-learn-model-development",
+        "model-evaluation-and-threshold-optimization",
+        "model-error-analysis-and-interpretability",
+        "scientific-methodology-reviewer"
+      ],
+      "prompt": "We have 250,000 credit-card transactions spanning 6 months from 42,000 cards with a 0.35% fraud prevalence. Each false negative costs $180 on average and each false positive (manual review + customer friction) costs $12. The dataset includes `chargeback_status` and `merchant_30d_fraud_rate`. Build an end-to-end leak-free modeling, calibration, and threshold optimization plan and reference scikit-learn pipeline.",
+      "expected_output": "Identifies `chargeback_status` as direct post-outcome target leakage and flags `merchant_30d_fraud_rate` for temporal leakage unless computed strictly backward-looking before each transaction timestamp; uses temporal or grouped-temporal splitting (not random stratified split); establishes rule-based and dummy baselines; optimizes PR-AUC/log-loss and cost-sensitive threshold using calibrated probabilities on validation data rather than accuracy or default 0.5 threshold; audits subgroup/merchant errors.",
+      "files": [],
+      "expectations": [
+        "Flags `chargeback_status` as target leakage and requires point-in-time verification for `merchant_30d_fraud_rate`",
+        "Rejects random train/test splitting in favor of chronological (and card-group-aware) validation",
+        "Evaluates PR-AUC, Brier score/log loss, and expected dollar cost instead of accuracy",
+        "Calibrates probabilities and tunes decision threshold using the $180 FN vs $12 FP cost ratio on a validation split, never the test set",
+        "Wraps all preprocessing in a scikit-learn Pipeline/ColumnTransformer fit strictly on training folds"
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Multi-Store Demand Forecasting Pipeline",
+      "skills_involved": [
+        "data-profiling-and-eda",
+        "data-quality-and-validation",
+        "time-series-analysis-and-forecasting",
+        "model-validation-and-data-leakage-audit",
+        "scientific-methodology-reviewer"
+      ],
+      "prompt": "Design a 14-day-ahead daily unit-demand forecasting pipeline across 50 retail stores with 3 years of daily sales, promotional flags, and holiday calendars. There are intermittent zero-sales days, store stockouts recorded as zero sales, and a 2-week warehouse outage last year. Evaluate seasonal naive, ETS/SARIMA, and lag-feature gradient boosting fairly.",
+      "expected_output": "Distinguishes true zero demand from censored stockout zeros; enforces timestamp completeness and timezone/calendar validation; evaluates with rolling-origin (expanding or sliding window) multi-horizon cross-validation; computes seasonal naive baseline first; avoids leaking future promotions or contemporaneous aggregates; reports WAPE/MAE/MASE and prediction interval coverage rather than raw MAPE (which explodes on zeros).",
+      "files": [],
+      "expectations": [
+        "Rejects MAPE on intermittent/zero-demand series in favor of MAE, WAPE, or MASE",
+        "Flags stockouts recorded as zeros as censored demand requiring explicit treatment or masking",
+        "Uses rolling-origin / expanding-window multi-step cross-validation rather than random K-fold",
+        "Benchmarks against a 7-day seasonal naive baseline before adopting complex models",
+        "Checks lag/rolling feature creation for future lookahead leakage and reports prediction interval coverage"
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Debugging an Unstable PyTorch Neural Network on Limited Hardware",
+      "skills_involved": [
+        "pytorch-model-development",
+        "neural-network-training-and-debugging",
+        "hardware-aware-ml-training-and-inference",
+        "experiment-tracking-and-reproducibility"
+      ],
+      "prompt": "A custom 12-layer Transformer regressor trained in PyTorch on an 8 GB VRAM GPU diverges to NaN loss at step 400 when using FP16 AMP, and OOMs when batch size exceeds 8. Diagnose the instability systematically, fix the training loop, calculate memory usage, and make runs reproducible.",
+      "expected_output": "Runs an overfit-one-batch sanity check; checks input scaling, loss stability, pre-LN vs post-LN architecture, learning-rate warmup, gradient norm explosion, and GradScaler/BF16 vs FP16 underflow/overflow; adds gradient clipping after `scaler.unscale_`; uses gradient accumulation to achieve target effective batch size within 8 GB VRAM; computes explicit parameter + optimizer + gradient + activation memory budget; logs seeds, git SHA, config, and checkpoints safely (`weights_only=True`).",
+      "files": [],
+      "expectations": [
+        "Checks gradient norms, learning-rate warmup, and FP16 overflow vs BF16/FP32 stability",
+        "Calls `scaler.unscale_(optimizer)` before `torch.nn.utils.clip_grad_norm_` when using AMP GradScaler",
+        "Uses gradient accumulation (and optionally activation checkpointing) to fit within 8 GB VRAM",
+        "Computes explicit VRAM breakdown for parameters, AdamW optimizer states, gradients, and activations",
+        "Includes reproducible seeding and distinguishes bitwise determinism from reproducibility"
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Reproducible Cross-Model Tabular Benchmark",
+      "skills_involved": [
+        "ml-problem-framing-and-baselines",
+        "model-validation-and-data-leakage-audit",
+        "scikit-learn-model-development",
+        "experiment-tracking-and-reproducibility",
+        "statistical-analysis",
+        "scientific-methodology-reviewer"
+      ],
+      "prompt": "Compare Logistic Regression, HistGradientBoosting, and Random Forest on a 40,000-row customer churn dataset with repeated monthly snapshots per customer. Your stakeholder wants to know whether HistGradientBoosting is genuinely better than Logistic Regression and wants every artifact reproducible for audit.",
+      "expected_output": "Uses customer-grouped temporal or GroupKFold splitting with nested CV for hyperparameter tuning so no model gets an unfair tuning advantage; compares paired fold/bootstrap differences with confidence intervals rather than cherry-picked single-split numbers; logs dataset hash, code commit, environment lockfile, split indices, and MLflow/DVC artifacts; verifies calibration and practical lift.",
+      "files": [],
+      "expectations": [
+        "Prevents customer entity leakage across folds using GroupKFold or temporal-grouped splits",
+        "Gives all candidate models equivalent preprocessing and nested CV tuning budgets",
+        "Quantifies uncertainty (paired fold differences / bootstrap CIs) rather than claiming victory from a tiny point difference",
+        "Tracks dataset hash, git SHA, hyperparameters, and environment versions in MLflow or DVC",
+        "Includes a simple baseline and reports practical lift alongside statistical difference"
+      ]
+    },
+    {
+      "id": 5,
+      "title": "RAG System Architecture and Retrieval Evaluation",
+      "skills_involved": [
+        "data-pipeline-engineering",
+        "rag-and-retrieval-engineering",
+        "retrieval-evaluation-and-reranking",
+        "llm-evaluation-and-benchmarking",
+        "scientific-methodology-reviewer"
+      ],
+      "prompt": "Build and evaluate a technical-documentation RAG system over 12,000 Markdown and PDF engineering runbooks that contain error codes (like `ERR_PG_40001`), tables, and versioned APIs. Users complain that dense-only retrieval misses exact error codes and mixes deprecated v1 docs with v2 docs.",
+      "expected_output": "Builds metadata extraction (doc version, section hierarchy, last updated) with hard metadata pre-filtering; uses structure-aware chunking preserving tables/code blocks; replaces dense-only retrieval with hybrid BM25 + dense retrieval fused via RRF plus cross-encoder reranking; separates retrieval evaluation (Recall@K, MRR, NDCG on labeled qrels) from generation evaluation (faithfulness, citation accuracy, abstention rate); runs ablations proving each component's marginal gain.",
+      "files": [],
+      "expectations": [
+        "Diagnoses dense-only failure on exact error codes and prescribes hybrid BM25 + dense retrieval with RRF",
+        "Adds version metadata filtering to prevent mixing v1 and v2 documentation",
+        "Separates retrieval evaluation metrics (Recall@K, MRR, NDCG) from end-to-end LLM answer metrics",
+        "Designs an ablation table comparing BM25, dense, hybrid+RRF, and hybrid+reranker on the same golden query set",
+        "Evaluates citation grounding and abstention when retrieved context is insufficient"
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Local LLM Inference Optimization on Constrained CPU/8GB Hardware",
+      "skills_involved": [
+        "local-llm-inference-optimization",
+        "llm-evaluation-and-benchmarking",
+        "llm-application-and-agent-engineering",
+        "hardware-aware-ml-training-and-inference"
+      ],
+      "prompt": "Deploy a local open-weights LLM on a Linux workstation with an 8-core CPU, 16 GB system RAM, and an optional 6 GB VRAM GPU (or CPU-only fallback) to extract strict JSON records from 2,000-token support tickets with < 5 seconds p95 latency per ticket.",
+      "expected_output": "Calculates weight + KV cache + OS overhead memory budgets across 3B/7B/8B models and Q4_K_M / IQ4_XS / Q5_K_M GGUF quants; explains why 14B+ or huge 32k context windows will swap/OOM; configures `llama-server` with partial GPU offload (`-ngl`), exact context cap (`--ctx-size`), thread count matching physical cores, grammar/JSON schema constrained decoding, and KV cache quantization tradeoffs; benchmarks prefill vs decode tokens/sec and validates JSON schema compliance and extraction accuracy across quant levels.",
+      "files": [],
+      "expectations": [
+        "Computes concrete RAM/VRAM budget for model weights, KV cache at target context length, and runtime overhead",
+        "Recommends an appropriately sized model (e.g., 3B-8B quantized GGUF) rather than assuming a large GPU or cloud API",
+        "Provides executable `llama-server` / `llama-bench` commands with CPU-only and partial GPU offload (`-ngl`) options",
+        "Enforces JSON schema validation (grammar/response_format + Pydantic verification) with retry/fallback handling",
+        "Benchmarks both latency (prefill + decode tok/s) and extraction accuracy across quantization formats"
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Validated, Idempotent Incremental ETL Pipeline and Warehouse Model",
+      "skills_involved": [
+        "data-modeling-and-warehousing",
+        "data-pipeline-engineering",
+        "data-quality-and-validation",
+        "sql-engineering-and-query-optimization",
+        "pipeline-orchestration-and-observability",
+        "python-testing-and-performance-profiling"
+      ],
+      "prompt": "Design a daily incremental ingestion pipeline from a paginated orders REST API into PostgreSQL analytical tables (`fact_orders`, `dim_customers` with SCD Type 2). The API occasionally returns duplicate events, late-arriving updates up to 7 days old, and transient 429 rate limits.",
+      "expected_output": "Designs star schema with surrogate keys and SCD Type 2 effective dates/is_current flags; uses watermark + 7-day lookback window with idempotent `MERGE`/upsert and staging-to-production swap so reruns/backfills never duplicate rows; handles pagination and exponential backoff with jitter on 429s; enforces Pandera/SQL/dbt schema, uniqueness, and referential integrity contracts; configures Dagster/Airflow/Prefect retries, freshness SLAs, and pytest idempotency tests.",
+      "files": [],
+      "expectations": [
+        "Implements idempotent incremental ingestion with lookback window for late-arriving updates and safe backfills",
+        "Models `fact_orders` and SCD Type 2 `dim_customers` with proper grain and surrogate/natural keys",
+        "Handles API rate limiting (429 Retry-After / exponential backoff) and deduplication",
+        "Enforces automated schema, uniqueness, not-null, and foreign-key data quality checks before promotion",
+        "Includes orchestration alerting/freshness monitoring and automated pytest tests verifying idempotency"
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Production Model Performance Degradation Investigation",
+      "skills_involved": [
+        "model-serving-and-monitoring",
+        "data-quality-and-validation",
+        "data-profiling-and-eda",
+        "model-error-analysis-and-interpretability",
+        "scientific-methodology-reviewer"
+      ],
+      "prompt": "Three weeks after deploying a FastAPI credit-risk scoring service, approval default rates jumped from 3.2% to 6.1%, while API latency and HTTP 200 rates remained healthy. Diagnose whether the cause is a pipeline/schema bug, covariate shift, concept drift, or serving-training skew, and specify the rollback and remediation plan.",
+      "expected_output": "Triages pipeline/schema/feature-encoding bugs and training-serving skew BEFORE retraining; compares live feature distributions (PSI/KS/null rates/unseen categories) and prediction score distributions against training baselines; slices degradation by acquisition channel, geography, and score decile; checks delayed label maturity; defines immediate rollback/threshold mitigation and long-term contract + drift alerting.",
+      "files": [],
+      "expectations": [
+        "Inspects upstream data quality, null spikes, unit/encoding changes, and training-serving skew before jumping to retraining",
+        "Distinguishes data/covariate drift from concept drift and checks delayed-label maturity bias",
+        "Segments errors by cohort/channel/score decile to isolate localized vs global degradation",
+        "Specifies immediate mitigation (model rollback, shadow validation, or conservative threshold adjustment)",
+        "Adds automated schema/drift monitors and health checks to prevent silent recurrence"
+      ]
+    },
+    {
+      "id": 9,
+      "title": "Online A/B Test With Sample Ratio Mismatch and Multiple Metrics",
+      "skills_involved": [
+        "experimental-design-and-causal-inference",
+        "statistical-analysis",
+        "data-quality-and-validation",
+        "scientific-methodology-reviewer"
+      ],
+      "prompt": "A checkout redesign A/B test ran for 14 days with intended 50/50 user randomization. Control has 51,240 users (conversion 4.10%) and Treatment has 48,760 users (conversion 4.35%, p=0.048). The PM also sliced 12 subgroups and found mobile iOS improved by +1.4% (p=0.012) and wants to ship immediately.",
+      "expected_output": "Immediately runs a chi-square goodness-of-fit SRM test on 51,240 vs 48,760 (chi2 ~ 61.5, p << 1e-14), declaring the experiment invalid until assignment/logging bias is resolved; also points out multiple-testing inflation across 12 post-hoc subgroups (Benjamini-Hochberg / Holm-Bonferroni) and requires effect-size CIs and guardrail checks before any shipping decision.",
+      "files": [],
+      "expectations": [
+        "Detects severe Sample Ratio Mismatch (51,240 vs 48,760 vs expected 50,000/50,000) via chi-square goodness-of-fit test",
+        "Halts shipping decision because SRM invalidates causal interpretation of the p=0.048 overall lift",
+        "Flags the 12 post-hoc subgroup slices as multiple-testing / p-hacking risk requiring family-wise or FDR correction and pre-registration",
+        "Diagnoses likely engineering causes of SRM (redirect drop-off, bot filtering asymmetry, bucketing bug, client-side trigger bias)"
+      ]
+    },
+    {
+      "id": 10,
+      "title": "Refactored Production Python ML Service With Performance Profiling",
+      "skills_involved": [
+        "python-data-science-engineering",
+        "python-testing-and-performance-profiling",
+        "model-serving-and-monitoring",
+        "scikit-learn-model-development"
+      ],
+      "prompt": "A data scientist handed over a 900-line Jupyter notebook that trains and scores a scikit-learn pipeline using `df.iterrows()`, global mutable state, and raw `pickle.load`. Refactor it into a tested, vectorized, profiled Python package served via FastAPI in Docker with < 50 ms p95 single-request inference.",
+      "expected_output": "Separates training and inference modules cleanly with pyproject.toml, type hints, and Pydantic v2 schemas; replaces `iterrows()` with vectorized NumPy/pandas/Polars ops and proves speedup using cProfile/pytest benchmarks; uses FastAPI `lifespan` for one-time model loading and synchronous `def` endpoint (or worker pool) for CPU-bound inference; adds pytest unit/contract/property tests and multi-stage non-root Docker build with health check.",
+      "files": [],
+      "expectations": [
+        "Separates training code from serving code in a modular typed Python package",
+        "Replaces `iterrows()` with vectorized operations and profiles latency/memory before and after",
+        "Uses FastAPI `lifespan` (not deprecated `on_event`) and Pydantic v2 validation schemas",
+        "Addresses serialization safety and version pinning rather than blind untrusted pickle loading",
+        "Includes automated pytest suite (schema, edge cases, invariance) and production-hardened Dockerfile with health endpoint"
+      ]
+    }
+  ]
+}

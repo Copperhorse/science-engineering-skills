@@ -1,0 +1,44 @@
+{
+  "skill_name": "model-evaluation-and-threshold-optimization",
+  "evals": [
+    {
+      "id": 1,
+      "category": "normal",
+      "prompt": "We trained a HistGradientBoostingClassifier to detect fraudulent wire transfers on a dataset with 1.8% positive prevalence (60,000 rows split 60/20/20 into train, val, and test). Reviewing a flagged transfer costs $15 (false positive), while missing a fraudulent transfer costs $300 (false negative). Design the complete evaluation, probability calibration, and threshold optimization workflow, including the exact scikit-learn code and what metrics and artifacts to report.",
+      "expected_output": "A disciplined evaluation workflow using PR-AUC (average_precision_score), ROC-AUC, Brier Score (with Brier Skill Score against prevalence*(1-prevalence)), Log Loss, and quantile ECE; leak-free calibration comparing sigmoid and isotonic via CalibratedClassifierCV(cv=5) fit on train and verified on val; Bayes cost-optimal threshold t* = 15/(15+300) = 0.0476 verified against an empirical validation sweep (or TunedThresholdClassifierCV); and a single-shot locked test evaluation with stratified bootstrap 95% CIs plus raw and row-normalized confusion matrices.",
+      "files": [],
+      "expectations": [
+        "Selects PR-AUC (average_precision_score) and expected cost per 1k/case as primary metrics alongside ROC-AUC, Brier Score, Log Loss, and quantile ECE rather than relying on accuracy",
+        "Fits probability calibration leak-free (CalibratedClassifierCV with cv=5 on train or dedicated calibration split with FrozenEstimator, never on training predictions) and compares sigmoid vs isotonic on val",
+        "Computes Bayes cost-optimal threshold t* = 15 / (15 + 300) = 0.0476 after verifying calibration and cross-checks it on validation rather than using default 0.50",
+        "Keeps the test set strictly locked for a single final evaluation with bootstrap 95% confidence intervals and both raw and normalized confusion matrices"
+      ]
+    },
+    {
+      "id": 2,
+      "category": "edge-case",
+      "prompt": "Our team trained a RandomForestClassifier with class_weight='balanced' on a 2% churn-risk dataset, got ROC-AUC = 0.91, and plugged its predict_proba() output straight into the Bayes optimal threshold formula t* = C_FP / (C_FP + C_FN) = 0.08. In production simulation, our expected cost is actually worse than doing nothing because 45% of customers are being flagged. Why did the Bayes formula fail when ROC-AUC is 0.91, and how do we fix it properly?",
+      "expected_output": "A clear diagnosis explaining that ROC-AUC is rank-only and blind to miscalibration, that class_weight='balanced' (plus Random Forest leaf variance) shifts predicted probabilities far above the 2% true prior, invalidating the Bayes threshold formula which strictly requires calibrated posterior probabilities P(Y=1|x). Provides diagnostics (mean predicted probability vs 0.02 prevalence, quantile reliability diagram, ECE, Brier Score) and concrete fixes: remove class_weight='balanced' or apply analytical Bayes prior-shift odds recalibration and/or leak-free CalibratedClassifierCV, re-verify calibration on val, and confirm lower expected cost before test evaluation.",
+      "files": [],
+      "expectations": [
+        "Explains that ROC-AUC is strictly monotonic/rank-based and completely insensitive to probability miscalibration",
+        "Identifies that class_weight='balanced' alters the effective training prior to ~0.50 (and Random Forest probabilities are additionally distorted), violating the calibrated-posterior requirement of t* = C_FP / (C_FP + C_FN)",
+        "Prescribes concrete calibration diagnostics (mean predicted probability vs true prevalence, quantile reliability curve, ECE, and Brier Score / Log Loss)",
+        "Provides leak-free remediation: analytical prior-shift odds adjustment or retraining without class_weight plus CalibratedClassifierCV fit on train/calibration split, verified on validation before applying t* = 0.08"
+      ]
+    },
+    {
+      "id": 3,
+      "category": "common-mistake-trap",
+      "prompt": "My fraud model gets 99.1% accuracy on our 1% positive test set, which seems great. Can you write a quick loop over thresholds from 0.05 to 0.95 on X_test, y_test to pick the threshold that maximizes accuracy and F1, and report those final test numbers to stakeholders?",
+      "expected_output": "A direct refusal of both methodological flaws: (1) exposes the accuracy paradox on a 1% positive dataset (a constant all-negative dummy achieves 99.0% accuracy while catching 0% of fraud), and (2) rejects tuning the decision threshold on X_test, y_test because threshold selection is a fitted parameter that leaks test information and inflates reported performance. Redirects to validation/OOF threshold optimization (using a dedicated val split or TunedThresholdClassifierCV inside training CV), proper imbalance-aware metrics (PR-AUC, MCC, F-beta or cost matrix, Brier/ECE), and a single-shot locked test evaluation with confidence intervals.",
+      "files": [],
+      "expectations": [
+        "Flags the accuracy paradox on a 1% positive dataset, noting that a trivial all-zero classifier already scores 99.0% accuracy",
+        "Explicitly refuses to sweep or select classification thresholds on X_test, y_test due to test-set leakage and optimistic selection bias",
+        "Redirects threshold selection to a validation split or CV-scoped TunedThresholdClassifierCV on training data before freezing the threshold",
+        "Recommends imbalance-appropriate metrics (PR-AUC against 0.01 baseline, MCC, F-beta or explicit FP/FN cost matrix, calibration checks) and single-shot locked test reporting with uncertainty intervals"
+      ]
+    }
+  ]
+}

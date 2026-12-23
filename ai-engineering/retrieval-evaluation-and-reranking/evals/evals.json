@@ -1,0 +1,47 @@
+{
+  "skill_name": "retrieval-evaluation-and-reranking",
+  "evals": [
+    {
+      "id": 1,
+      "category": "normal",
+      "prompt": "We built a hybrid RAG assistant over 40,000 internal engineering runbooks and API docs using BM25 + a dense bi-encoder, and we want to evaluate whether adding Reciprocal Rank Fusion (RRF) and a cross-encoder reranker (top-50 -> top-5) is worth the added latency. Design a retrieval-only benchmark (qrels), an ablation protocol comparing BM25, Dense, Hybrid+RRF, and Hybrid+RRF+CrossEncoder, and show how to run metrics, paired significance tests, and latency checks.",
+      "expected_output": "A retrieval-only evaluation and ablation workflow that strictly isolates retrieval from LLM generation, constructs a non-leaky graded qrels benchmark (0/1/2 relevance from real user/runbook queries plus 10-20% unanswerable negative queries), runs all four configurations on the exact same frozen corpus and query set, combines BM25 and Dense via Reciprocal Rank Fusion (k=60) without unnormalized score mixing, adds a batched CrossEncoder reranker (with hardware/latency checks and 512-token truncation awareness) over top-50 candidates to produce top-5, evaluates Recall@50/Recall@10 (evidence coverage), NDCG@5 (graded rank quality), MRR@10, and p50/p95 latency using scripts/eval_retrieval.py, verifies gains via paired bootstrap 95% CIs and win/tie/loss counts, and specifies concrete handoffs to rag-and-retrieval-engineering (if Stage-1 Recall@50 is low) or llm-evaluation-and-benchmarking (once retrieval clears the bar).",
+      "files": [],
+      "expectations": [
+        "Explicitly separates retrieval-only evaluation from end-to-end LLM answer evaluation before tuning or swapping generators.",
+        "Designs graded qrels (0=irrelevant, 1=partial, 2=highly relevant) sampled from real queries plus unanswerable/negative queries, while warning against circular verbatim synthetic-query leakage.",
+        "Evaluates BM25-only, Dense-only, Hybrid+RRF (k=60), and Hybrid+RRF+CrossEncoder (top-50 -> top-5) on the identical frozen corpus and query set.",
+        "Selects primary metrics appropriately (Stage-1 Recall@50/Recall@10 for coverage, Stage-2 NDCG@5 for graded ranking, MRR for single-item lookup) alongside p50/p95 latency and uses paired bootstrap CIs rather than point estimates alone.",
+        "Uses or references scripts/eval_retrieval.py (fuse, evaluate, compare) and specifies clear error-driven handoffs to rag-and-retrieval-engineering vs llm-evaluation-and-benchmarking."
+      ]
+    },
+    {
+      "id": 2,
+      "category": "edge-case",
+      "prompt": "Our legal and compliance RAG system serves multi-tenant enterprise customers with strict document ACLs. Most queries require synthesizing 2 to 4 separate policy clauses (some clauses are exact obligations=2, others are partial definitions=1), about 15% of user queries are out-of-scope and should trigger abstention, and we only have 80 annotated queries on a CPU-only 8-core server with a 250 ms p95 retrieval SLA. How should we evaluate retrieval, choose a reranker, verify significance, and enforce ACLs safely?",
+      "expected_output": "An edge-case-aware retrieval evaluation and reranking design tailored to multi-evidence graded queries, unanswerable abstention, CPU latency constraints, and strict ACLs: (1) uses Recall@10 (for 2-4 clause completeness, explicitly warning that Hit@10 and MRR mask missing clauses) paired with NDCG@5 (exponential gain for grade 2 vs grade 1 ordering), (2) separates the 15% unanswerable queries from answerable IR averages and tracks empty-retrieval / false-return rates plus calibrated reranker score thresholding for grounded abstention, (3) enforces tenant ACL filtering strictly pre-retrieval (index-level metadata filter) rather than post-filtering after top-K or passing unauthorized chunks to a reranker, (4) respects the 250 ms p95 CPU SLA by sizing Stage-1 candidate pool tightly (e.g., top-20 to top-30), benchmarking a compact ONNX/INT8 quantized cross-encoder on CPU (rejecting slow LLM listwise/pairwise rerankers), and handling long policy chunks against 512-token truncation, and (5) uses paired bootstrap 95% CIs (acknowledging n~68 answerable queries limits power for tiny <2% deltas) plus Holm-Bonferroni correction if comparing multiple variants.",
+      "files": [],
+      "expectations": [
+        "Pairs Recall@10 (multi-clause evidence completeness) with NDCG@5 (graded 0/1/2 rank ordering) and explicitly explains why Hit@K or MRR alone is misleading for 2-4 evidence queries.",
+        "Separates the 15% unanswerable queries from Recall/NDCG averages and evaluates abstention via empty-retrieval / false-return rate and calibrated score threshold selection.",
+        "Mandates pre-retrieval document ACL filtering at the index layer and explicitly forbids post-retrieval filtering after top-K or feeding unauthorized passages into the reranker.",
+        "Respects the 8-core CPU 250 ms p95 SLA by rejecting LLM rerankers, tuning candidate depth N (e.g. top-20/30), recommending compact or ONNX/INT8 cross-encoders, and checking sequence-length truncation.",
+        "Uses paired bootstrap CIs over the ~68 answerable queries while explicitly noting statistical power limits and multiple-comparison control."
+      ]
+    },
+    {
+      "id": 3,
+      "category": "common-mistake-trap",
+      "prompt": "Our RAG chatbot hallucinates 28% of the time according to an LLM-as-a-judge score, so we want to swap our 8B generator for a frontier reasoning model. Before doing that, we quickly tested hybrid search by taking 200 questions generated directly from our chunk headings/first sentences and combining scores as final_score = 0.5 * bm25_score + 0.5 * cosine_sim, which bumped Hit@10 from 0.89 to 0.91. Should we ship that linear hybrid formula and upgrade the LLM?",
+      "expected_output": "A rigorous methodological pushback that catches and dismantles all four traps: (1) refuses to blame or swap the generator before measuring retrieval-only Recall@K and NDCG@K—28% hallucination is frequently caused by gold evidence never reaching top-K or being buried at ranks 7-10, (2) flags the 200 queries generated verbatim from chunk headings/first sentences as severe circular synthetic-query leakage that artificially inflates BM25 and dense Hit@10 (0.89->0.91) and demands real/paraphrased queries with pooled human grading plus unanswerable negatives, (3) rejects final_score = 0.5 * bm25_score + 0.5 * cosine_sim because BM25 is unbounded (typically 5-40) while cosine lies in [-1, 1], making the linear sum BM25-dominated and uncalibrated—recommends rank-based Reciprocal Rank Fusion (RRF, k=60) instead (and warns against naive per-query min-max scaling on unanswerable queries), and (4) rejects shipping a +0.02 Hit@10 point-estimate bump without Recall@K/NDCG@K, paired bootstrap confidence intervals, or latency inspection.",
+      "files": [],
+      "expectations": [
+        "Refuses to swap the generator LLM until retrieval-only evaluation verifies whether gold evidence actually reaches top-K (separating retrieval misses from generation hallucinations).",
+        "Identifies the 200 questions generated verbatim from chunk headings/first sentences as circular synthetic-query leakage that inflates lexical and embedding scores, and recommends real/paraphrased queries with human adjudication and unanswerable negatives.",
+        "Rejects linearly summing raw BM25 scores with cosine similarity due to incommensurable scales (unbounded BM25 vs bounded cosine) and recommends Reciprocal Rank Fusion (RRF, k=60) instead.",
+        "Points out that Hit@10 alone (+0.02 point estimate) without Recall@K, NDCG@K, and paired bootstrap confidence intervals is insufficient evidence to ship.",
+        "Proposes a controlled retrieval ablation (BM25 vs Dense vs Hybrid+RRF vs Cross-Encoder) before handing off confirmed generation-only errors to llm-evaluation-and-benchmarking."
+      ]
+    }
+  ]
+}

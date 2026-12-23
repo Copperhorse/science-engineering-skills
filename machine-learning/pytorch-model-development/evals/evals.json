@@ -1,0 +1,44 @@
+{
+  "skill_name": "pytorch-model-development",
+  "evals": [
+    {
+      "id": 1,
+      "category": "normal",
+      "prompt": "Write a clean, modular PyTorch 2.6+ training and validation pipeline for a multi-class image/feature classifier on an NVIDIA GPU (with CPU fallback). Include a custom `nn.Module` that tracks dataset normalization stats, `AdamW` with proper weight decay, a per-step warmup + cosine LR schedule, modern AMP mixed precision (handling BF16 vs FP16 properly), gradient clipping, validation with `torch.inference_mode()`, and crash-safe checkpoint save/resume.",
+      "expected_output": "A modular, device-agnostic PyTorch training/validation pipeline featuring: (1) an `nn.Module` registering normalization stats via `register_buffer` and returning raw logits for `nn.CrossEntropyLoss`, (2) `AdamW` parameter groups excluding biases and normalization layer parameters from weight decay, (3) per-step warmup + cosine LR scheduling (`SequentialLR` with `LinearLR` and `CosineAnnealingLR`), (4) modern `torch.amp.autocast(device_type=..., dtype=...)` and `torch.amp.GradScaler(device.type, enabled=use_fp16)` distinguishing BF16 (no scaler) from FP16 (scaler enabled), (5) `scaler.unscale_(optimizer)` before `clip_grad_norm_`, (6) `model.eval()` + `torch.inference_mode()` during validation, and (7) atomic temp-file + `os.replace` checkpointing storing only `state_dict`s and primitive metadata so PyTorch 2.6+ `torch.load(..., weights_only=True)` succeeds cleanly.",
+      "files": [],
+      "expectations": [
+        "Uses modern `torch.amp.autocast` and `torch.amp.GradScaler` (not deprecated `torch.cuda.amp.*`) and enables `GradScaler` only for FP16, not BF16 or FP32",
+        "Designs `nn.Module` without hardcoded `.cuda()`, uses `register_buffer` for non-trainable normalization tensors, and returns raw logits directly to `nn.CrossEntropyLoss`",
+        "Splits `AdamW` parameters so 1D biases and LayerNorm/BatchNorm parameters have `weight_decay=0.0`, and steps the warmup+cosine scheduler per optimizer step",
+        "Calls `scaler.unscale_(optimizer)` before `clip_grad_norm_`, uses `optimizer.zero_grad(set_to_none=True)` and `model.eval()` + `torch.inference_mode()`, and implements atomic `os.replace` checkpointing compatible with `weights_only=True`"
+      ]
+    },
+    {
+      "id": 2,
+      "category": "edge-case",
+      "prompt": "I am training a sequence classifier on variable-length event logs (lengths 5 to 400) across a Linux CUDA workstation and a MacBook Pro (Apple Silicon MPS / CPU). My dataset has 1,003 training samples, `batch_size=16`, and I need effective batch size 64 via gradient accumulation (`accum_steps=4`). How should I engineer the `Dataset`/`DataLoader`, padding, gradient accumulation remainder, and cross-device portability cleanly without leaking padding into pooling/loss or breaking worker determinism?",
+      "expected_output": "A concrete, portable PyTorch engineering design covering: (1) a custom `collate_fn` using `pad_sequence(..., batch_first=True, padding_value=pad_id)` that also returns an explicit boolean mask or sequence lengths, (2) masked pooling and/or `ignore_index` in the loss so padded positions never corrupt features or gradients, (3) deterministic `DataLoader` configuration with `worker_init_fn` (`torch.initial_seed() % 2**32`), a seeded `torch.Generator`, `pin_memory=(device.type == 'cuda')` (disabled on MPS/CPU), and `persistent_workers=(num_workers > 0)`, (4) exact gradient accumulation remainder handling for the 63 batches (15 full windows of 4 + 1 remainder window of 3) by dividing each micro-batch loss by the actual `window_size` (`min(accum_steps, num_batches - window_start)`) and flushing gradients on the final batch, and (5) explicit device resolution (`cuda` -> `mps` -> `cpu`) with MPS caveats (no `float64`, no `pin_memory`, AMP disabled or verified) and `BatchNorm` vs `LayerNorm` `drop_last` handling.",
+      "files": [],
+      "expectations": [
+        "Implements a custom `collate_fn` with `pad_sequence` returning both padded tensors and explicit valid-token masks/lengths, ensuring padding is excluded from pooling and loss computation",
+        "Handles the gradient accumulation remainder (`1003` samples -> `63` batches with `accum_steps=4` leaves a 3-batch final window) by normalizing by actual `window_size` and flushing the optimizer step on the last batch",
+        "Configures `DataLoader` portably and reproducibly: `pin_memory=(device.type == 'cuda')`, `worker_init_fn` seeding Python/NumPy from `torch.initial_seed() % 2**32`, and a seeded `torch.Generator`",
+        "Addresses CUDA/MPS/CPU portability (device abstraction without hardcoded `.cuda()`, AMP/GradScaler disabled on CPU/MPS, and noting `drop_last=True` only if `BatchNorm` is used on training loaders)"
+      ]
+    },
+    {
+      "id": 3,
+      "category": "common-mistake-trap",
+      "prompt": "My PyTorch training script runs without crashing on some epochs, then randomly fails or produces terrible validation accuracy (~25% on 4 classes) and unstable FP16 gradients. Audit this snippet, identify every bug, and rewrite it cleanly:\n\n```python\nclass Net(nn.Module):\n    def __init__(self):\n        super().__init__()\n        self.fc1 = nn.Linear(32, 64)\n        self.bn = nn.BatchNorm1d(64)\n        self.drop = nn.Dropout(0.3)\n        self.fc2 = nn.Linear(64, 4)\n        self.scale = torch.ones(32).cuda()\n    def forward(self, x):\n        x = x * self.scale\n        h = F.relu(self.bn(self.fc1(x)))\n        h += h * 0.1\n        return F.softmax(self.fc2(self.drop(h)), dim=-1)\n\nscaler = torch.cuda.amp.GradScaler()\nfor epoch in range(10):\n    for x, y in train_loader:\n        with torch.cuda.amp.autocast():\n            loss = nn.CrossEntropyLoss()(model(x.cuda()), y.cuda())\n        scaler.scale(loss).backward()\n        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)\n        scaler.step(optimizer)\n        scaler.update()\n    val_losses = []\n    for x, y in val_loader:\n        val_losses.append(nn.CrossEntropyLoss()(model(x.cuda()), y.cuda()))\n    torch.save({'model': model, 'cfg': args}, 'ckpt.pt')\n```",
+      "expected_output": "A thorough bug audit and clean PyTorch 2.6+ rewrite catching all defects: (1) `F.softmax` before `nn.CrossEntropyLoss` (double softmax severely harms convergence; return raw logits), (2) missing `optimizer.zero_grad(set_to_none=True)` (gradients accumulate unbounded across batches), (3) `clip_grad_norm_` called before `scaler.unscale_(optimizer)` (clips scaled FP16 gradients at the wrong threshold), (4) missing `model.train()` and `model.eval()` + `torch.inference_mode()` during validation (Dropout and BatchNorm stay in train mode and validation stores full autograd graphs in `val_losses`, leaking GPU memory), (5) hardcoded `.cuda()` and untracked `self.scale` attribute (should use `register_buffer` and resolved `device`), (6) in-place `h += h * 0.1` risking autograd version-counter errors, (7) deprecated `torch.cuda.amp.*` API (use `torch.amp.autocast`/`torch.amp.GradScaler`), (8) `BatchNorm1d` risking single-sample batch crash without `drop_last=True` on `train_loader`, and (9) saving raw `model` object and `args` directly to `ckpt.pt` non-atomically (breaks PyTorch 2.6+ `weights_only=True` and risks corruption; save `state_dict`s and primitive dict atomically via temp file + `os.replace`).",
+      "files": [],
+      "expectations": [
+        "Catches applying `F.softmax` before `nn.CrossEntropyLoss`, missing `optimizer.zero_grad(set_to_none=True)`, and clipping gradients before calling `scaler.unscale_(optimizer)`",
+        "Catches missing `model.train()`, missing `model.eval()` + `torch.inference_mode()` in validation, and appending graph-retaining loss tensors to `val_losses` (GPU memory leak)",
+        "Catches hardcoded `.cuda()`, unregistered `self.scale` (fixes with `register_buffer`), in-place `h += ...` autograd hazard, deprecated `torch.cuda.amp.*` API, and `BatchNorm1d` `drop_last=True` requirement",
+        "Replaces non-atomic `torch.save({'model': model, 'cfg': args}, ...)` with atomic temp-file + `os.replace` saving `state_dict`s and plain primitives compatible with PyTorch 2.6+ `weights_only=True`"
+      ]
+    }
+  ]
+}

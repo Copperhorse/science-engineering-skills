@@ -1,0 +1,44 @@
+{
+  "skill_name": "feature-engineering",
+  "evals": [
+    {
+      "id": 1,
+      "category": "normal",
+      "prompt": "I have a 120,000-row SaaS churn dataset with skewed numeric columns (`monthly_spend`, `support_tickets`, `tenure_days` with 12% missing values), low-cardinality categoricals (`plan_tier`, `billing_region`), a signup timestamp (`signup_ts`), and a short free-text cancellation feedback note (`last_ticket_subject`). Design a leak-free feature-engineering pipeline in scikit-learn so I can fairly compare a regularized LogisticRegression against HistGradientBoostingClassifier.",
+      "expected_output": "A model-family-aware feature specification and executable scikit-learn Pipeline/ColumnTransformer design with separate preprocessing branches for LogisticRegression (median imputation with add_indicator=True, Yeo-Johnson/log1p + RobustScaler, OneHotEncoder with handle_unknown='ignore' or 'infrequent_if_exist' and min_frequency, UTC cyclical sin/cos + elapsed duration, TfidfVectorizer + TruncatedSVD) and HistGradientBoostingClassifier (native NaN handling, no unnecessary monotonic scaling, integer datetime parts), plus an ablation plan comparing against a minimal raw baseline inside identical CV folds and verifying edge cases (unseen categories, nulls, empty text).",
+      "files": [],
+      "expectations": [
+        "Differentiates preprocessing by model family: applies scaling and skew transforms for LogisticRegression while noting HistGradientBoostingClassifier is invariant to monotonic scaling and handles NaNs natively",
+        "Wraps all stateful transformers (imputers, scalers, encoders, TfidfVectorizer, TruncatedSVD) strictly inside ColumnTransformer and Pipeline so fitting occurs only on training folds",
+        "Preserves missingness signal with add_indicator=True (or audits whether missingness is a post-outcome logging artifact) and checks that last_ticket_subject is genuinely available at prediction time rather than a post-churn cancellation note",
+        "Handles datetime features with UTC normalization (cyclical sin/cos for linear, integer components + elapsed duration for trees) and defines a CV ablation against a minimal baseline"
+      ]
+    },
+    {
+      "id": 2,
+      "category": "edge-case",
+      "prompt": "We are building a real-time payment fraud model on 2 million timestamped transactions. Two critical signals are `merchant_id` (65,000 unique merchants with a heavy long tail and ~12% unseen merchants each month) and each customer's trailing 7-day transaction spend plus historical merchant chargeback rate. Chargebacks can take up to 30 days to be reported. How should we engineer these features without overfitting or temporal lookahead?",
+      "expected_output": "A concrete, leak-free engineering strategy covering: (1) high-cardinality merchant_id encoding via regularized out-of-fold TargetEncoder (with smoothing/empirical Bayes shrinkage and global-prior fallback for unseen merchants) or log-frequency/FeatureHasher rather than unguarded OneHotEncoder, (2) strictly causal 7-day rolling spend using closed='left' or .shift(1) / SQL RANGE PRECEDING excluding the current timestamp and handling simultaneous timestamps plus cold-start counts, (3) matured historical merchant chargeback rate enforcing outcome_known_ts < event_ts (30-day label maturity delay) with empirical Bayes smoothing toward the training prior, (4) pushdown execution guidance (SQL or Polars LazyFrame) for 2M rows, and (5) a Future-Perturbation Test to verify zero lookahead.",
+      "files": [],
+      "expectations": [
+        "Rejects raw OneHotEncoder and unregularized global target encoding for 65,000-cardinality merchant_id, recommending smoothed out-of-fold TargetEncoder (or frequency/FeatureHasher) with explicit handling of the 12% unseen monthly merchants",
+        "Enforces strict causal exclusion on the 7-day rolling spend window (e.g., closed='left', .shift(1), or SQL RANGE PRECEDING strictly before event_ts) and addresses cold-start counts and simultaneous timestamps",
+        "Explicitly enforces the 30-day label maturity delay (outcome_known_ts < event_ts) when computing historical merchant chargeback rates, combined with shrinkage smoothing toward a train-only prior",
+        "Recommends vectorized/pushdown computation (SQL window/LATERAL join or Polars) for 2M rows and includes a concrete lookahead verification check (such as a future-perturbation test)"
+      ]
+    },
+    {
+      "id": 3,
+      "category": "common-mistake-trap",
+      "prompt": "My colleague wrote this preprocessing script for our loan-default classifier and got 0.93 CV ROC-AUC, yet in production it only gets 0.74. What is wrong and how do we fix it?\n\n```python\ndf['zip_default_rate'] = df.groupby('zip_code')['default'].transform('mean')\ndf[num_cols] = SimpleImputer(strategy='median').fit_transform(df[num_cols])\ndf[num_cols] = StandardScaler().fit_transform(df[num_cols])\nX_sel = SelectKBest(f_classif, k=15).fit_transform(df[all_features], df['default'])\nX_train, X_test, y_train, y_test = train_test_split(X_sel, df['default'], test_size=0.2, random_state=42)\n```",
+      "expected_output": "A clear diagnosis identifying all four preprocessing leakage bugs—(1) full-dataset global target encoding of zip_code leaking every row's own label and test targets into zip_default_rate, (2) global SimpleImputer fit across train+test, (3) global StandardScaler fit across train+test, and (4) supervised SelectKBest feature selection fit on the full dataset before train_test_split—plus a note to audit whether random splitting is appropriate for loan defaults (temporal/cohort split) and whether zip_code acts as a protected-attribute proxy, followed by a refactored scikit-learn Pipeline/ColumnTransformer using out-of-fold TargetEncoder(smooth='auto', cv=5) and CV-scoped feature selection fit strictly after splitting.",
+      "files": [],
+      "expectations": [
+        "Identifies all four leakage sources in the snippet: global target encoding on df before splitting (self-row and test-label leakage), full-data SimpleImputer, full-data StandardScaler, and supervised SelectKBest run before train_test_split",
+        "Refactors the workflow so splitting happens first and all stateful transforms (SimpleImputer with optional add_indicator, StandardScaler/RobustScaler, TargetEncoder(smooth='auto', cv=5), and feature selection) run strictly inside a scikit-learn Pipeline/ColumnTransformer",
+        "Questions whether random train_test_split is valid for time-evolving loan defaults (recommending chronological/cohort splitting) and notes fairness/proxy risk of zip_code in lending",
+        "Provides concrete verification checks (train-only fit invariance, unseen zip_code fallback, and re-measuring unbiased CV performance after fixing leakage)"
+      ]
+    }
+  ]
+}

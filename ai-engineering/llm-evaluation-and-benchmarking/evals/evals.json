@@ -1,0 +1,46 @@
+{
+  "skill_name": "llm-evaluation-and-benchmarking",
+  "evals": [
+    {
+      "id": 1,
+      "category": "normal",
+      "prompt": "We extract structured fields (vendor, total, currency, due_date) from supplier invoices with an LLM and want to decide whether to switch from our current model to a newer, more expensive one. Design the evaluation: dataset, graders, metrics, statistics, and the report we should present.",
+      "expected_output": "A task-specific evaluation plan: a versioned, stratified golden set sampled from real (PII-redacted) invoices including hard and malformed cases; Tier-1 programmatic graders (JSON/Pydantic schema validity, normalized field-level accuracy with numeric tolerance) instead of an LLM judge; identical prompts and decoding settings for both models; paired comparison on the same items using McNemar on per-document pass/fail and a paired bootstrap CI for field accuracy; per-stratum breakdown; p50/p95 latency, tokens, and cost per successful extraction; manual failure-mode review; and a limitations section.",
+      "files": [],
+      "expectations": [
+        "Uses programmatic schema and field-level graders rather than an LLM-as-a-judge for structured extraction",
+        "Builds a stratified golden set from real traffic including edge cases and versions it",
+        "Compares both models on the same items with a paired test (McNemar or paired bootstrap) and reports confidence intervals",
+        "Reports latency percentiles, token usage, and cost per successful task alongside accuracy",
+        "Keeps prompts and decoding settings identical across the compared models"
+      ]
+    },
+    {
+      "id": 2,
+      "category": "edge-case",
+      "prompt": "Our RAG assistant is evaluated by GPT-class judge prompts scoring answers 1-10. We noticed the judge prefers whichever answer comes first in pairwise comparisons and seems to like long answers. We have 120 human-labeled faithfulness examples. How do we make the judge trustworthy and what should we report?",
+      "expected_output": "Replace 1-10 scores with an anchored binary or 3-point faithfulness rubric that requires quoting unsupported claims and is given the retrieved context; evaluate pairwise comparisons in both A/B orders and count only order-consistent wins; control verbosity (explicit instruction, length-matched analysis); calibrate the judge on the 120 human labels with Cohen's kappa, the confusion matrix, and per-class recall, comparing against human-human agreement; pin the judge model version and re-calibrate on changes; consider a different-family judge to avoid self-preference; evaluate retrieval separately.",
+      "files": [],
+      "expectations": [
+        "Replaces the 1-10 scale with an anchored binary or 3-point rubric tied to the retrieved context",
+        "Mitigates position bias by swapping answer order and counting only consistent verdicts",
+        "Calibrates the judge against the human labels with Cohen's kappa or equivalent and a confusion matrix",
+        "Addresses verbosity bias and self-preference bias with concrete controls",
+        "Separates retrieval quality evaluation from answer faithfulness evaluation"
+      ]
+    },
+    {
+      "id": 3,
+      "category": "common-mistake-trap",
+      "prompt": "I tested our new prompt on 30 questions at temperature 0.8, once, and asked the same model to grade both the old and new answers. The new prompt scored 1.5% higher on average. Can I tell my manager the new prompt is better and ship it?",
+      "expected_output": "No. A 1.5% difference on 30 items from a single stochastic run is within run-to-run noise; the grader is an uncalibrated same-family judge with known self-preference and position biases; there is no paired significance test or CI. Recommend a larger stratified golden set, multiple samples per item (or temperature 0 for the comparison), programmatic graders where possible, a calibrated judge, paired bootstrap or McNemar, a baseline rerun to measure noise, and per-stratum results before any shipping claim.",
+      "files": [],
+      "expectations": [
+        "Refuses to support the claim and explains that 30 items with a single temperature-0.8 run cannot distinguish a 1.5% difference from noise",
+        "Flags the uncalibrated same-model judge as biased (self-preference, position, verbosity)",
+        "Requires a paired statistical comparison with a confidence interval and multiple runs per item",
+        "Recommends measuring baseline run-to-run variance and expanding to a stratified golden set"
+      ]
+    }
+  ]
+}

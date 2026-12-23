@@ -1,0 +1,44 @@
+{
+  "skill_name": "ml-problem-framing-and-baselines",
+  "evals": [
+    {
+      "id": 1,
+      "category": "normal",
+      "prompt": "Our VP of Retention wants an 'AI churn model' for our subscription business (120k active customers, ~8% monthly churn). Our retention team can only call 400 customers per week, each call plus discount offer costs $25, and saving a churning customer is worth $400 net margin (about 30% of contacted churners actually stay). How should we frame this ML problem, choose losses/metrics, and structure our baselines before training gradient boosted trees?",
+      "expected_output": "A structured problem framing specification defining the weekly batch decision, point-in-time snapshot and label maturity window, explicit cost-sensitive expected value matrix and break-even probability threshold (~20.8% given $95 incremental TP benefit vs $25 FP cost), top-400 capacity-constrained positive-EV ranking policy, calibrated probability estimation (log-loss + Brier/PR-AUC + Net Expected Value) rather than hard 0/1 accuracy/ROC-AUC, causal uplift / feedback-loop caveat, and an ordered Level 0 (domain rule) -> Level 1 (Dummy prior) -> Level 2 (regularized LogisticRegression in a leak-free Pipeline) baseline ladder with bootstrap lift criteria before escalating to GBDTs.",
+      "files": [],
+      "expectations": [
+        "Defines the exact decision mechanics (unit of scoring, weekly cadence, prediction timestamp t0, label horizon, and maturity lag) rather than jumping straight to model training.",
+        "Computes the cost-sensitive payoff matrix and break-even probability threshold p* (around 20.8% from $25 FP cost vs $95 net incremental TP benefit = 0.30*400 - 25) and applies a positive-EV filter plus top-400 capacity constraint.",
+        "Aligns surrogate loss (binary log-loss for calibrated probabilities) to offline metrics (Net Expected Value at K=400, PR-AUC, log-loss/Brier) and online KPI, while flagging the risk-vs-causal-uplift caveat and recommending a randomized control holdout.",
+        "Prescribes the ordered baseline ladder (Level 0 domain rule heuristic, Level 1 DummyClassifier prior, Level 2 LogisticRegression in a leak-free Pipeline) with a promotion gate (including uncertainty/bootstrap CI) before GBDTs."
+      ]
+    },
+    {
+      "id": 2,
+      "category": "edge-case",
+      "prompt": "We need to predict annual auto insurance claim payout per policy for pricing reserves. About 88% of policies have $0 in claims, the median non-zero claim is $2,100, and the top 0.5% catastrophic claims exceed $150,000. A teammate trained a default MSE regression model and another suggested log(y + 1) with MSE. Frame the task, loss function, evaluation metrics, and baseline comparison properly.",
+      "expected_output": "A rigorous framing identifying zero-inflated, heavy right-tailed continuous targets where aggregate unbiased mean prediction matters for pricing reserves; diagnosing why naive L2/MSE is dominated by catastrophic outliers and why naive log(y + 1) + exp(y_hat) - 1 introduces systematic downward retransformation bias (Jensen's inequality) that under-reserves total payouts; recommending Tweedie deviance loss (power in (1, 2)) or a two-stage Hurdle model (frequency classifier x Gamma/Huber severity model) alongside Huber/Quantile diagnostics; evaluating with Mean Tweedie Deviance, decile calibration / aggregate sum bias, and Gini/Lorenz lift; and benchmarking against a non-ML actuarial lookup/rule baseline (Level 0) and DummyRegressor/TweedieRegressor (Levels 1-2).",
+      "files": [],
+      "expectations": [
+        "Explains why default L2/MSE fails under 88% zero-inflation and catastrophic $150k+ right-tail outliers, and explicitly warns about Jensen's inequality / retransformation bias under naive log(y + 1) back-transformation when unbiased aggregate reserve totals are required.",
+        "Recommends Tweedie deviance regression (1 < p < 2) and/or a two-stage Hurdle formulation (claim probability x positive claim severity with Gamma/Huber loss), clarifying trade-offs vs L1/Huber/Quantile losses.",
+        "Specifies business-aligned offline metrics (Mean Tweedie Deviance, aggregate predicted-to-actual reserve ratio / decile calibration, Lorenz/Gini ordering) rather than plain RMSE or MAPE (which fails on 88% zeros).",
+        "Establishes a baseline ladder starting with a non-ML actuarial rating/segment lookup rule (Level 0), DummyRegressor mean/median floor (Level 1), and GLM/TweedieRegressor (Level 2) before complex nonlinear models."
+      ]
+    },
+    {
+      "id": 3,
+      "category": "common-mistake-trap",
+      "prompt": "An executive saw a demo and insists we fine-tune an open-source 7B LLM with LoRA to flag high-priority B2B invoices for manual finance review. We process 15,000 invoices/month in Postgres with structured fields (amount, vendor_tenure_days, po_match_bool, duplicate_invoice_hash, country_code, due_in_days). Currently 95% of escalations happen when amount > $25,000 without a matching PO, duplicate hash is true, or vendor tenure < 30 days on a wire > $5,000. Our API SLA is 25ms p99 on CPU-only servers. How should we respond and frame this project?",
+      "expected_output": "A clear, evidence-backed application of the Ponytail ML Necessity Gate pushing back against fine-tuning a 7B LLM: showing that structured tabular fields, mostly deterministic policy conditions, low volume (15k/month), and a strict 25ms p99 CPU-only SLA make a 7B LLM both technically infeasible and negative ROI; proposing an immediate Level 0 deterministic SQL rule baseline covering the 3 policy conditions (microsecond latency, 100% auditable, zero GPU cost); auditing whether any residual escalations beyond those 3 rules have sufficient labeled volume and economic gain to justify a Level 2 regularized LogisticRegression on CPU (<1ms); and explicitly rejecting LLM/LoRA unless unstructured invoice text/PDFs are later proven to hold high-value residual errors that Levels 0-2 cannot capture.",
+      "files": [],
+      "expectations": [
+        "Explicitly applies the ML Necessity Gate (Ponytail minimalism) and rejects fine-tuning a 7B LLM/LoRA for this structured tabular policy problem, citing data modality, latency/hardware infeasibility (25ms p99 CPU-only), and maintenance ROI.",
+        "Proposes shipping and measuring a Level 0 deterministic SQL/rule engine encoding the 3 concrete business conditions first as the baseline and likely complete solution.",
+        "Defines an objective quantitative gate (measuring residual false negatives/positives, labeled sample size, and incremental dollar value) before even introducing a Level 2 CPU-viable LogisticRegression baseline.",
+        "Avoids over-engineering or appeasing the executive with unnecessary neural/LLM complexity while giving a constructive, measurable path if unstructured document text later becomes in-scope."
+      ]
+    }
+  ]
+}

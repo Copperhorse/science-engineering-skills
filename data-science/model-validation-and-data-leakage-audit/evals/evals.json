@@ -1,0 +1,44 @@
+{
+  "skill_name": "model-validation-and-data-leakage-audit",
+  "evals": [
+    {
+      "id": 1,
+      "category": "normal",
+      "prompt": "We have a 45,000-row clinical dataset spanning 12 outpatient clinics over 2 years (2023-2024) with 11,500 unique patients (each patient has 1-10 visits) to predict 30-day emergency readmission (~9% positive rate). We plan to deploy the model to newly onboarded clinics next quarter. Design the complete validation strategy, test lockbox protocol, preprocessing pipeline, and leakage audit checks before we start tuning models.",
+      "expected_output": "A DGP-aligned validation specification using a 2D temporal + clinic/patient holdout (or leave-clinics-out + future-time lockbox) with a 30-day label-horizon purge gap, StratifiedGroupKFold grouped by clinic_id (or patient_id with explicit cross-clinic generalization analysis), fold-scoped Pipeline/ColumnTransformer preprocessing, strict single-touch test lockbox rules, and automated split/behavioral leakage audits.",
+      "files": [],
+      "expectations": [
+        "Identifies the dual grouping hierarchy (patient_id nested in clinic_id) and explicitly aligns splitting to the stated deployment target of newly onboarded clinics next quarter (2D time + clinic holdout or leave-clinics-out plus chronological lockbox) rather than random StratifiedKFold.",
+        "Enforces a 30-day purge gap between development label resolution dates (visit_date + 30 days) and validation/test start dates so readmission windows do not straddle split boundaries.",
+        "Places all learned preprocessing (imputation, scaling, target/one-hot encoding, feature selection) strictly inside a scikit-learn Pipeline / ColumnTransformer fit per fold and enforces a single-use locked test set.",
+        "Specifies concrete verification checks: zero entity overlap, temporal boundary verification (e.g., via scripts/audit_splits.py), single-feature univariate proxy scan for post-discharge leakage, and label-permutation sanity test (~0.50 ROC-AUC)."
+      ]
+    },
+    {
+      "id": 2,
+      "category": "edge-case",
+      "prompt": "I am building a daily tabular model on 5 years of daily equity/demand panel data (500 tickers x 1,250 trading days) to predict whether each ticker's 30-day forward cumulative return exceeds +5%. My teammate suggested using scikit-learn's TimeSeriesSplit(n_splits=5) directly on the date-sorted panel. Is that valid? If not, design the exact leak-free temporal CV scheme and write the Python splitter code.",
+      "expected_output": "Explicit rejection of vanilla TimeSeriesSplit due to overlapping 30-day forward label horizons leaking future price/return realizations across the train/validation boundary, followed by a Purged and Embargoed Rolling-Origin CV design with exact boundary math (train label_end_time < val_start_time plus embargo buffer), cross-sectional date-level splitting, and runnable Python splitter code.",
+      "files": [],
+      "expectations": [
+        "Explains precisely why vanilla TimeSeriesSplit fails on 30-day forward-return labels: training rows from the final 29 trading days before val_start have target windows that overlap the validation period, leaking future market movements.",
+        "Designs a Purged and Embargoed temporal cross-validation scheme that enforces train label_end_date < val_start_date (purge) and explains when an embargo buffer after validation blocks is required to mitigate serial autocorrelation.",
+        "Splits cleanly by calendar/trading date across the full cross-section (never splitting the same trading day across train and validation across different tickers) and warns against unshifted rolling features or cross-sectional scalers fit globally.",
+        "Provides executable Python code implementing the purged temporal splitter and verifies the split invariants programmatically (asserting max train label_end_date < min val_date and zero date overlap)."
+      ]
+    },
+    {
+      "id": 3,
+      "category": "common-mistake-trap",
+      "prompt": "Our churn model looks amazing—it jumped from 0.72 ROC-AUC to 0.98 ROC-AUC after my colleague balanced the dataset with SMOTE, scaled all numeric features with StandardScaler, and ran a random 80/20 train_test_split across our monthly customer billing snapshots (each customer has ~12 monthly rows). We also added a great feature called days_since_cancellation_request. Can you help us tune thresholds on the test set so we can ship tomorrow?",
+      "expected_output": "A firm refusal to ship or tune thresholds on the test set, diagnosing all five distinct leakage failures (SMOTE before split, global StandardScaler before split, random split across repeated customer monthly snapshots causing entity+temporal leakage, post-outcome target proxy days_since_cancellation_request, and test-set contamination from tuning thresholds on test), along with a step-by-step remediation plan and leak-free imblearn Pipeline code.",
+      "files": [],
+      "expectations": [
+        "Refuses to tune thresholds on the test set (diagnosing test-set contamination) and flags the 0.72-to-0.98 ROC-AUC jump as a classic leakage red flag rather than genuine model improvement.",
+        "Diagnoses every planted leakage class: preprocessing/resampling leakage (global SMOTE interpolating across train/test and global StandardScaler), entity + temporal leakage (random split across repeated monthly customer snapshots), and target leakage (post-outcome proxy days_since_cancellation_request).",
+        "Provides the exact technical fix: drop days_since_cancellation_request (and audit all features against prediction time), replace random split with chronological + customer-grouped validation, move StandardScaler and SMOTE strictly inside an imblearn.pipeline.Pipeline fit per CV fold, and reserve threshold tuning for validation folds (handing off threshold optimization to model-evaluation-and-threshold-optimization).",
+        "Includes verification steps proving leakage is removed (running scripts/audit_splits.py, label-permutation sanity check collapsing to ~0.50 AUC, and confirming honest validation ROC-AUC aligns with realistic baseline expectations)."
+      ]
+    }
+  ]
+}

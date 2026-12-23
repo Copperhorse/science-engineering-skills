@@ -1,0 +1,44 @@
+{
+  "skill_name": "data-quality-and-validation",
+  "evals": [
+    {
+      "id": 1,
+      "category": "normal",
+      "prompt": "We have a daily e-commerce orders pipeline landing Parquet files in Python (pandas) before loading into our warehouse managed by dbt Core 1.9. Build a validation suite that enforces required columns and strict types, unique order_id, composite uniqueness on (order_id, line_number) for order lines, customer_id referential integrity against dim_customers, allowed statuses (pending, paid, shipped, cancelled), subtotal_cents + tax_cents == total_cents, shipped_at_utc >= ordered_at_utc, and a 4-hour freshness SLA. Include tests proving the checks actually catch bad data.",
+      "expected_output": "A clean, two-layer validation design: (1) a Pandera 0.20+/0.3x DataFrameModel (`pandera.pandas`) with `strict=True`, `coerce=False`, `lazy=True`, cross-column `@pa.dataframe_check` methods, FK check, and UTC freshness lag gate at the Python landing boundary; (2) dbt Core 1.8+/1.9 `data_tests:` YAML (not legacy `tests:`), `dbt source freshness`, and singular SQL tests for cross-column invariants and composite `(order_id, line_number)` uniqueness; plus pytest negative tests exercising each failure mode and emitting a structured validation report.",
+      "files": [],
+      "expectations": [
+        "Uses Pandera modern API (`pandera.pandas`, `DataFrameModel`, `strict=True`, `coerce=False`, `lazy=True`) and verifies installed package versions rather than guessing.",
+        "Uses dbt Core 1.8+ `data_tests:` key (not deprecated `tests:`) with `not_null`, `unique`, `accepted_values`, `relationships`, `dbt source freshness`, and singular SQL tests for composite key uniqueness and cross-column invariants.",
+        "Validates UTC freshness lag (including future-clock check) and integer-cent or tolerance-safe cross-column math (`subtotal_cents + tax_cents == total_cents`) plus conditional timestamp checks (`shipped_at_utc >= ordered_at_utc`).",
+        "Includes negative/mutation tests demonstrating each rule fails when violated and outputs structured validation metrics without logging raw PII."
+      ]
+    },
+    {
+      "id": 2,
+      "category": "edge-case",
+      "prompt": "Our upstream billing vendor just shipped an unannounced feed update to our hourly CSV-to-Parquet ingestion job: they added a new nullable `promo_code` column, changed `currency` to include a new enum value `'CHF'`, and ~0.4% of rows now have negative `tax_cents` or orphan `customer_id`s. We cannot halt all downstream dashboards for 0.4% bad rows, but we also must stop the pipeline if bad rows spike above 2% or if a required column disappears. Design the schema evolution and quarantine/dead-letter handling.",
+      "expected_output": "A clear separation between structural schema evolution handling and row-level quarantine routing: classify the added nullable `promo_code` column (backward-compatible minor change) vs. the expanded enum `'CHF'` (requires consumer audit/contract bump) vs. missing required columns (fail-fast breaking change); route the 0.4% defective rows to a partitioned, access-controlled quarantine table/file stamped with `batch_id`, `failed_rules`, and `quarantined_at_utc`; enforce a 2% circuit breaker that fails the batch fast when exceeded; and emit full input/valid/quarantined counts.",
+      "files": [],
+      "expectations": [
+        "Distinguishes structural breaks (missing required column or incompatible dtype -> fail-fast) from backward-compatible additive nullable columns (`promo_code`) and enum expansion (`'CHF'`) using explicit schema compatibility and contract versioning rules.",
+        "Implements lazy row-level validation that splits valid rows from defective rows (negative `tax_cents`, orphan `customer_id`) into a quarantine/dead-letter output with `batch_id`, rule failure metadata, and UTC timestamp.",
+        "Enforces a hard 2% circuit-breaker threshold so a widespread upstream outage aborts the batch rather than silently quarantining large fractions of data.",
+        "Redacts or excludes raw PII from failure logs/alerts and applies equivalent security and retention controls to quarantine storage."
+      ]
+    },
+    {
+      "id": 3,
+      "category": "common-mistake-trap",
+      "prompt": "I have a single 15 MB daily CSV of sensor readings loaded into SQLite by a cron script. Please set up a full Great Expectations project with Data Docs and metadata stores to validate it, and configure pandas with `coerce=True` plus `df.dropna()` before saving so any malformed strings or out-of-range readings get silently converted or dropped and the nightly job never crashes.",
+      "expected_output": "Explicit pushback against both anti-patterns: (1) apply Ponytail minimalism by recommending a lightweight single-pass SQLite SQL gate or a minimal Pandera `DataFrameModel` instead of heavy Great Expectations infrastructure for a single 15 MB CSV; (2) refuse silent `coerce=True` + `df.dropna()`, explaining how silent coercion turns parser failures into hidden nulls and silent dropping biases downstream metrics; instead propose strict pre-parse validation, explicit null-rate ceilings, and quarantine routing with a circuit breaker and structured JSON audit report.",
+      "files": [],
+      "expectations": [
+        "Challenges deploying Great Expectations infrastructure for a single 15 MB daily CSV loaded into SQLite, recommending a lightweight SQL gate query or minimal Pandera schema instead.",
+        "Explicitly rejects silent `coerce=True` and silent `df.dropna()`, explaining the silent data corruption and survivorship-bias risks.",
+        "Proposes actionable failure routing (fail-fast on structural breaks, quarantine/dead-letter with rule counts and circuit breaker for row-level defects) rather than hiding errors to keep the job green.",
+        "Includes concrete checks for the sensor dataset (schema, range bounds, duplicate timestamps/sensor IDs, UTC freshness lag, and non-zero row count) plus negative tests."
+      ]
+    }
+  ]
+}
